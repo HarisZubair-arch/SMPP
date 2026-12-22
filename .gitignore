@@ -1,0 +1,21 @@
+# Ignore your backup folder so it stays on your PC only
+Projject Backup/
+
+# Common build & dependency folders (Node, .NET, Java, etc.)
+node_modules/
+bin/
+obj/
+build/
+dist/
+.gradle/
+
+# Secret / environment files
+.env
+*.local
+
+# IDE & temporary OS files
+.vs/
+.vscode/
+.idea/
+*.user
+Thumbs.db
