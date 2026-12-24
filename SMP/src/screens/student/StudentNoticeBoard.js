@@ -21,7 +21,6 @@ import * as noticeApi from '../../api/noticeApi';
 import * as commentApi from '../../api/commentApi';
 import { getNoticeImageUrl, uploadNoticeImage } from '../../utils/noticeImages';
 
-// Har notice category ke liye clean badge color styling
 const CATEGORY_COLORS = {
   Academic: { bg: '#e8f5e9', text: '#1d7837' },
   Update: { bg: '#fff3e0', text: '#e65100' },
@@ -29,10 +28,8 @@ const CATEGORY_COLORS = {
   Facility: { bg: '#fce4ec', text: '#880e4f' },
 };
 
-// Filter chips ki list
 const FILTERS = ['All', 'Academic', 'Facility', 'Event', 'Update'];
 
-// ISO date ko readable date format mein convert karne ka helper
 const formatDate = (iso) => {
   if (!iso) return '';
   return new Date(iso).toLocaleDateString('en-US', {
@@ -42,7 +39,6 @@ const formatDate = (iso) => {
   });
 };
 
-// Comment ka date/time short format mein dikhane ka helper
 const formatTime = (iso) => {
   if (!iso) return '';
   return new Date(iso).toLocaleString('en-US', {
@@ -53,7 +49,6 @@ const formatTime = (iso) => {
   });
 };
 
-// User ke naam se initials nikalne ka helper (comment avatar ke liye)
 const getInitials = (name = '') =>
   name
     .split(' ')
@@ -62,10 +57,8 @@ const getInitials = (name = '') =>
     .map((w) => w[0]?.toUpperCase())
     .join('') || '?';
 
-// Notice cards ke darmiyan vertical gap component
 const NoticeSeparator = () => <View style={styles.listSeparator} />;
 
-// StudentNoticeBoard: Student aur Alumni ke liye notice board jahan search, category filter, notice detail aur comments hain
 const StudentNoticeBoard = ({ navigation, route }) => {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
@@ -112,21 +105,17 @@ const StudentNoticeBoard = ({ navigation, route }) => {
         department: targetDepartment,
       };
 
-      const queryParams = isAlumni
-        ? {
-            ...baseParams,
-            status: 'alumni',
-            employment_status: employmentStatus,
-            technology_track: technologyTrack,
-          }
-        : {
-            ...baseParams,
-            semester,
-            gender,
-            section,
-            course_ids: courseIdsKey || undefined,
-            audience: 'student',
-          };
+      const queryParams = {
+        ...baseParams,
+        status: student?.status || 'current',
+        semester,
+        gender,
+        section,
+        employment_status: employmentStatus,
+        technology_track: technologyTrack,
+        course_ids: isAlumni ? undefined : (courseIdsKey || undefined),
+        audience: isAlumni ? undefined : 'student',
+      };
 
       const data = await noticeApi.getAllNotices(queryParams);
       setNotices(Array.isArray(data) ? data : []);
@@ -139,6 +128,7 @@ const StudentNoticeBoard = ({ navigation, route }) => {
     activeFilter,
     search,
     targetDepartment,
+    student?.status,
     isAlumni,
     employmentStatus,
     technologyTrack,
@@ -167,7 +157,7 @@ const StudentNoticeBoard = ({ navigation, route }) => {
       const data = await commentApi.getComments(noticeId);
       setComments(Array.isArray(data) ? data : []);
     } catch (err) {
-      // Error hone par silent fail taake UI block na ho
+      // silent fail
     } finally {
       setCommentsLoading(false);
     }

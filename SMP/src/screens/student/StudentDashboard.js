@@ -65,14 +65,14 @@ const StudentDashboard = ({ navigation }) => {
       const [noticesRes] = await Promise.allSettled([
         noticeApi.getAllNotices({
           audience: isAlumni ? undefined : 'student',
-          status: isAlumni ? 'alumni' : undefined,
+          status: student?.status || 'current',
           department: student?.program || student?.department,
-          semester: isAlumni ? undefined : student?.semester,
-          gender: isAlumni ? undefined : student?.gender,
-          section: isAlumni ? undefined : student?.section,
+          semester: student?.semester,
+          gender: student?.gender,
+          section: student?.section,
           course_ids: isAlumni ? undefined : (courseIdsKey || undefined),
-          employment_status: isAlumni ? student?.employment_status : undefined,
-          technology_track: isAlumni ? student?.technology_track : undefined,
+          employment_status: student?.employment_status,
+          technology_track: student?.technology_track,
           limit: 5,
         }),
         userId ? noticeRequestApi.getAllRequests({ student_id: userId }) : Promise.resolve([]),
@@ -92,6 +92,7 @@ const StudentDashboard = ({ navigation }) => {
     }
   }, [
     userId,
+    student?.status,
     student?.program,
     student?.department,
     student?.semester,

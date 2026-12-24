@@ -48,7 +48,7 @@ const authController = {
                     .input('user_id', sql.Int, user.id)
                     .query(`
             SELECT id, arid_number, phone, program, semester,
-                   department, status, is_email_verified, is_phone_verified,
+                   department, section, gender, status, is_email_verified, is_phone_verified,
                    employment_status, technology_track
             FROM STUDENTS
             WHERE user_id = @user_id

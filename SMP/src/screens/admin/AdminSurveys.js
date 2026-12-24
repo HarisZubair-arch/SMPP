@@ -31,11 +31,9 @@ function formatDeadline(closesAt) {
 }
 
 const AdminSurveys = ({ navigation }) => {
-  // Safe area insets aur logged-in admin session
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
 
-  // Surveys list, results cache, aur screen states
   const [surveys, setSurveys] = useState([]);
   const [resultsBySurvey, setResultsBySurvey] = useState({});
   const [loading, setLoading] = useState(true);
@@ -61,7 +59,7 @@ const AdminSurveys = ({ navigation }) => {
   const loadSurveys = useCallback(async () => {
     setError('');
     try {
-      const data = await surveyApi.getSurveys();
+      const data = await surveyApi.getSurveys({ role: 'admin' });
       const list = Array.isArray(data) ? data : [];
       setSurveys(list);
     } catch (err) {
@@ -72,12 +70,10 @@ const AdminSurveys = ({ navigation }) => {
     }
   }, []);
 
-  // Screen khulte hi surveys load karo
   useEffect(() => {
     loadSurveys();
   }, [loadSurveys]);
 
-  // Neeche kheench kar refresh karne ka handler
   const handleRefresh = () => {
     setRefreshing(true);
     loadSurveys();
@@ -85,6 +81,17 @@ const AdminSurveys = ({ navigation }) => {
 
   // Targeting summary ka chhota text
   const getTargetText = (item) => {
+    if (item.target_audience) {
+      try {
+        const groups = JSON.parse(item.target_audience);
+        if (Array.isArray(groups) && groups.length > 0) {
+          return `Custom Groups: ${groups.length}`;
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
     const mode = item.department_mode || 'all';
     const parts = [`Dept: ${mode}`];
     if (item.semester_from || item.semester_to) {
@@ -137,7 +144,6 @@ const AdminSurveys = ({ navigation }) => {
     );
   };
 
-  // Ek survey card ka design
   const renderSurvey = ({ item }) => {
     const closed = isSurveyClosed(item);
     const hasResults = Boolean(resultsBySurvey[item.id]);
@@ -184,10 +190,8 @@ const AdminSurveys = ({ navigation }) => {
 
   return (
     <View style={styles.container}>
-      {/* Top Green Header Bar */}
       <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
         <View style={styles.headerRow}>
-          {/* Pichli screen par wapas jane ka back button */}
           <TouchableOpacity
             activeOpacity={0.75}
             style={styles.backBtn}
@@ -196,10 +200,8 @@ const AdminSurveys = ({ navigation }) => {
             <Text style={styles.backArrow}>←</Text>
           </TouchableOpacity>
 
-          {/* Header title */}
           <Text style={styles.headerTitle}>Manage Surveys</Text>
 
-          {/* Naya survey banane ka button (sirf admin) */}
           <TouchableOpacity
             activeOpacity={0.75}
             style={styles.addBtn}
@@ -232,85 +234,19 @@ const AdminSurveys = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
-  // Full screen background
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  // Top green header bar
-  header: {
-    backgroundColor: COLORS.primaryGreen,
-    paddingHorizontal: 18,
-    paddingBottom: 16,
-  },
-  // Header top row alignment
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  // Back button touch area
-  backBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  // Back arrow icon styling
-  backArrow: {
-    fontSize: 22,
-    color: COLORS.white,
-    fontWeight: '600',
-  },
-  // Screen header title
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.white,
-  },
-  // Create button in header
-  addBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-    backgroundColor: COLORS.lightGreen,
-  },
-  addBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primaryGreen,
-  },
-  // Loading spinner position
-  loader: {
-    marginTop: 40,
-  },
-  // FlatList horizontal aur top padding
-  listContent: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-  },
-  // Clean white survey card
-  card: {
-    backgroundColor: COLORS.white,
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 14,
-    elevation: 2,
-  },
-  bannerImage: {
-    width: '100%',
-    height: 150,
-    borderRadius: 12,
-    marginBottom: 12,
-    backgroundColor: COLORS.cardFill,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
+  container: { flex: 1, backgroundColor: COLORS.background },
+  header: { backgroundColor: COLORS.primaryGreen, paddingHorizontal: 18, paddingBottom: 16 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  backBtn: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  backArrow: { fontSize: 22, color: COLORS.white, fontWeight: '600' },
+  headerTitle: { fontSize: 18, fontWeight: '800', color: COLORS.white },
+  addBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: COLORS.lightGreen },
+  addBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.primaryGreen },
+  loader: { marginTop: 40 },
+  listContent: { paddingHorizontal: 16, paddingTop: 16 },
+  card: { backgroundColor: COLORS.white, borderRadius: 18, padding: 16, marginBottom: 14, elevation: 2 },
+  bannerImage: { width: '100%', height: 150, borderRadius: 12, marginBottom: 12, backgroundColor: COLORS.cardFill },
+  metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 },
   badgeOpen: { backgroundColor: COLORS.lightGreen },
   badgeClosed: { backgroundColor: COLORS.cardFill },
@@ -318,73 +254,23 @@ const styles = StyleSheet.create({
   badgeTextOpen: { color: COLORS.successGreen },
   badgeTextClosed: { color: COLORS.textSubtitle },
   deadlineText: { fontSize: 11, color: COLORS.textSubtitle, fontWeight: '600' },
-  surveyTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-    marginBottom: 4,
-  },
-  surveyDesc: {
-    fontSize: 13,
-    color: COLORS.textSubtitle,
-    marginBottom: 8,
-    lineHeight: 18,
-  },
-  targetText: {
-    fontSize: 12,
-    color: COLORS.textSubtitle,
-    marginBottom: 10,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    marginBottom: 8,
-  },
-  resultsBtn: {
-    backgroundColor: COLORS.lightGreen,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-  },
-  resultsBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.primaryGreen,
-  },
-  resultsBox: {
-    backgroundColor: COLORS.cardFill,
-    borderRadius: 14,
-    padding: 12,
-    marginTop: 4,
-  },
-  resultsHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
+  surveyTitle: { fontSize: 16, fontWeight: '800', color: COLORS.textPrimary, marginBottom: 4 },
+  surveyDesc: { fontSize: 13, color: COLORS.textSubtitle, marginBottom: 8, lineHeight: 18 },
+  targetText: { fontSize: 12, color: COLORS.textSubtitle, marginBottom: 10 },
+  actionRow: { flexDirection: 'row', marginBottom: 8 },
+  resultsBtn: { backgroundColor: COLORS.lightGreen, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9 },
+  resultsBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.primaryGreen },
+  resultsBox: { backgroundColor: COLORS.cardFill, borderRadius: 14, padding: 12, marginTop: 4 },
+  resultsHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   resultsTitle: { fontSize: 13, fontWeight: '800', color: COLORS.textPrimary },
   totalVotesText: { fontSize: 12, fontWeight: '700', color: COLORS.textSubtitle },
   resultRow: { marginBottom: 10 },
   resultTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
   resultLabel: { fontSize: 13, color: COLORS.textPrimary, fontWeight: '600' },
   resultPct: { fontSize: 12, color: COLORS.textSubtitle, fontWeight: '700' },
-  barBg: {
-    height: 8,
-    borderRadius: 6,
-    backgroundColor: COLORS.white,
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: '100%',
-    borderRadius: 6,
-    backgroundColor: COLORS.primaryGreen,
-  },
-  // Khali list ka message
-  emptyText: {
-    textAlign: 'center',
-    color: COLORS.textSubtitle,
-    marginTop: 40,
-  },
+  barBg: { height: 8, borderRadius: 6, backgroundColor: COLORS.white, overflow: 'hidden' },
+  barFill: { height: '100%', borderRadius: 6, backgroundColor: COLORS.primaryGreen },
+  emptyText: { textAlign: 'center', color: COLORS.textSubtitle, marginTop: 40 },
 });
 
 export default AdminSurveys;

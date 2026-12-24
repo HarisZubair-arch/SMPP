@@ -23,10 +23,18 @@ import { uploadNoticeImage } from '../../utils/noticeImages';
 import DateTimePicker from '@react-native-community/datetimepicker';
 
 const CATEGORY_OPTIONS = ['Academic', 'Facility', 'Event', 'Update'];
+const DEPT_OPTIONS = ['CS', 'SE', 'AI'];
 const SEMESTER_OPTIONS = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
 const GENDER_OPTIONS = ['All', 'Male', 'Female'];
+const STATUS_OPTIONS = ['current', 'alumni'];
 const ALUMNI_EMPLOYMENT_OPTIONS = [
   'All',
+  'Employed',
+  'Unemployed',
+  'Higher Studies',
+  'Business / Freelancing',
+];
+const GROUP_EMPLOYMENT_OPTIONS = [
   'Employed',
   'Unemployed',
   'Higher Studies',
@@ -41,6 +49,17 @@ const ALUMNI_TECHNOLOGY_OPTIONS = [
   'DevOps / Cloud',
   'Cyber Security',
 ];
+
+const createEmptyGroup = () => ({
+  departments: [],
+  semesters: [],
+  sections: [],
+  gender: 'All',
+  status: [],
+  employment_status: [],
+  technologies: [],
+  sectionText: '',
+});
 
 const DropdownModal = ({ visible, onClose, options, onSelect, selected, title: modalTitle }) => (
   <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -101,6 +120,9 @@ const AdminPostNotice = ({ navigation }) => {
   const [alumniEmploymentStatus, setAlumniEmploymentStatus] = useState('All');
   const [selectedAlumniTechs, setSelectedAlumniTechs] = useState([]);
 
+  const [useMultiGroups, setUseMultiGroups] = useState(false);
+  const [groups, setGroups] = useState([createEmptyGroup()]);
+
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState({});
 
@@ -109,6 +131,8 @@ const AdminPostNotice = ({ navigation }) => {
   const [showToModal, setShowToModal] = useState(false);
   const [showGenderModal, setShowGenderModal] = useState(false);
   const [showAlumniEmpModal, setShowAlumniEmpModal] = useState(false);
+
+  const oldFiltersDisabled = useMultiGroups || excludeCurrentStudent;
 
   const handleToggleExcludeCurrentStudent = () => {
     setExcludeCurrentStudent((prev) => {
@@ -139,11 +163,43 @@ const AdminPostNotice = ({ navigation }) => {
       current.includes(tech) ? current.filter((item) => item !== tech) : [...current, tech]
     );
 
+  const addGroup = () => {
+    setGroups((prev) => [...prev, createEmptyGroup()]);
+  };
+
+  const removeGroup = (index) => {
+    setGroups((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const toggleGroupItem = (index, field, value) => {
+    setGroups((prev) =>
+      prev.map((g, i) => {
+        if (i !== index) return g;
+        const list = g[field];
+        const nextList = list.includes(value)
+          ? list.filter((item) => item !== value)
+          : [...list, value];
+        return { ...g, [field]: nextList };
+      })
+    );
+  };
+
+  const setGroupField = (index, field, value) => {
+    setGroups((prev) =>
+      prev.map((g, i) => (i === index ? { ...g, [field]: value } : g))
+    );
+  };
+
   const validate = () => {
     const e = {};
     if (!title.trim()) e.title = 'Title is required.';
     if (!category) e.category = 'Select a category.';
-    if (!excludeCurrentStudent && departmentMode === 'include' && selectedDepartments.length === 0) {
+    if (
+      !useMultiGroups &&
+      !excludeCurrentStudent &&
+      departmentMode === 'include' &&
+      selectedDepartments.length === 0
+    ) {
       e.department = 'Choose at least one department.';
     }
     if (!description.trim()) {
@@ -166,6 +222,21 @@ const AdminPostNotice = ({ navigation }) => {
     try {
       const image_url = await uploadNoticeImage(image);
 
+      const targetAudiencePayload = useMultiGroups
+        ? groups.map((g) => ({
+            departments: g.departments,
+            semesters: g.semesters,
+            sections: g.sectionText
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+            gender: g.gender,
+            status: g.status,
+            employment_status: g.employment_status,
+            technologies: g.technologies,
+          }))
+        : null;
+
       await noticeApi.createNotice({
         posted_by: session.user.id,
         title: title.trim(),
@@ -175,17 +246,18 @@ const AdminPostNotice = ({ navigation }) => {
         notice_date: noticeDate
           ? `${noticeDate.getFullYear()}-${String(noticeDate.getMonth() + 1).padStart(2, '0')}-${String(noticeDate.getDate()).padStart(2, '0')}`
           : null,
-        department_mode: excludeCurrentStudent ? 'all' : departmentMode,
-        department_targets: excludeCurrentStudent ? [] : selectedDepartments,
+        department_mode: oldFiltersDisabled ? 'all' : departmentMode,
+        department_targets: oldFiltersDisabled ? [] : selectedDepartments,
         course_targets: [],
-        semester_from: excludeCurrentStudent ? null : semesterFrom,
-        semester_to: excludeCurrentStudent ? null : semesterTo,
-        gender: excludeCurrentStudent ? null : genderTarget,
-        section: excludeCurrentStudent ? null : sectionTarget.trim(),
-        include_alumni: includeAlumni,
-        alumni_employment_status: includeAlumni ? alumniEmploymentStatus : null,
-        alumni_technologies: includeAlumni ? selectedAlumniTechs : [],
-        exclude_current_student: excludeCurrentStudent,
+        semester_from: oldFiltersDisabled ? null : semesterFrom,
+        semester_to: oldFiltersDisabled ? null : semesterTo,
+        gender: oldFiltersDisabled ? null : genderTarget,
+        section: oldFiltersDisabled ? null : sectionTarget.trim(),
+        include_alumni: useMultiGroups ? false : includeAlumni,
+        alumni_employment_status: !useMultiGroups && includeAlumni ? alumniEmploymentStatus : null,
+        alumni_technologies: !useMultiGroups && includeAlumni ? selectedAlumniTechs : [],
+        exclude_current_student: useMultiGroups ? false : excludeCurrentStudent,
+        target_audience: targetAudiencePayload,
       });
 
       Alert.alert(
@@ -314,74 +386,230 @@ const AdminPostNotice = ({ navigation }) => {
               {errors.description ? <Text style={styles.errorText}>{errors.description}</Text> : null}
             </View>
 
-            <View style={[styles.fieldWrapper, excludeCurrentStudent && styles.disabledBlock]}>
-              <Text style={styles.fieldLabel}>Target Departments</Text>
-              <View pointerEvents={excludeCurrentStudent ? 'none' : 'auto'}>
+            {/* Multi-Group Targeting Switch */}
+            <View style={styles.fieldWrapper}>
+              <View style={styles.switchRow}>
+                <View style={styles.switchTextCol}>
+                  <Text style={[styles.fieldLabel, styles.switchLabel]}>
+                    Use Custom Target Groups
+                  </Text>
+                  <Text style={styles.helperSubtext}>
+                    Target 1 or more groups (disables the filters below)
+                  </Text>
+                </View>
+                <Switch value={useMultiGroups} onValueChange={setUseMultiGroups} />
+              </View>
+            </View>
+
+            {useMultiGroups && (
+              <View style={styles.fieldWrapper}>
+                {groups.map((group, index) => (
+                  <View key={index} style={styles.alumniBox}>
+                    <View style={styles.groupHeaderRow}>
+                      <Text style={styles.groupTitle}>Group {index + 1}</Text>
+                      {groups.length > 1 && (
+                        <TouchableOpacity onPress={() => removeGroup(index)}>
+                          <Text style={styles.removeGroupText}>Remove</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+
+                    <Text style={styles.miniLabel}>Departments (empty = All)</Text>
+                    <View style={styles.chipWrap}>
+                      {DEPT_OPTIONS.map((dept) => {
+                        const active = group.departments.includes(dept);
+                        return (
+                          <TouchableOpacity
+                            key={dept}
+                            onPress={() => toggleGroupItem(index, 'departments', dept)}
+                            style={[styles.chip, active && styles.chipActive]}
+                          >
+                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                              {dept}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    <Text style={styles.miniLabelSpaced}>Semesters (empty = All)</Text>
+                    <View style={styles.chipWrap}>
+                      {SEMESTER_OPTIONS.map((sem) => {
+                        const active = group.semesters.includes(sem);
+                        return (
+                          <TouchableOpacity
+                            key={sem}
+                            onPress={() => toggleGroupItem(index, 'semesters', sem)}
+                            style={[styles.chip, active && styles.chipActive]}
+                          >
+                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                              {sem}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    <Text style={styles.miniLabelSpaced}>Sections (comma separated, optional)</Text>
+                    <TextInput
+                      style={styles.input}
+                      placeholder="e.g. A, B, 7B"
+                      placeholderTextColor={COLORS.placeholder}
+                      value={group.sectionText}
+                      onChangeText={(txt) => setGroupField(index, 'sectionText', txt)}
+                    />
+
+                    <Text style={styles.miniLabelSpaced}>Gender</Text>
+                    <View style={styles.chipWrap}>
+                      {GENDER_OPTIONS.map((gOpt) => {
+                        const active = group.gender === gOpt;
+                        return (
+                          <TouchableOpacity
+                            key={gOpt}
+                            onPress={() => setGroupField(index, 'gender', gOpt)}
+                            style={[styles.chip, active && styles.chipActive]}
+                          >
+                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                              {gOpt}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    <Text style={styles.miniLabelSpaced}>Status (empty = Both)</Text>
+                    <View style={styles.chipWrap}>
+                      {STATUS_OPTIONS.map((st) => {
+                        const active = group.status.includes(st);
+                        return (
+                          <TouchableOpacity
+                            key={st}
+                            onPress={() => toggleGroupItem(index, 'status', st)}
+                            style={[styles.chip, active && styles.chipActive]}
+                          >
+                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                              {st === 'alumni' ? 'Alumni' : 'Current Student'}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    <Text style={styles.miniLabelSpaced}>Employment Status (optional)</Text>
+                    <View style={styles.chipWrap}>
+                      {GROUP_EMPLOYMENT_OPTIONS.map((emp) => {
+                        const active = group.employment_status.includes(emp);
+                        return (
+                          <TouchableOpacity
+                            key={emp}
+                            onPress={() => toggleGroupItem(index, 'employment_status', emp)}
+                            style={[styles.chip, active && styles.chipActive]}
+                          >
+                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                              {emp}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    <Text style={styles.miniLabelSpaced}>Technologies (optional)</Text>
+                    <View style={styles.chipWrap}>
+                      {ALUMNI_TECHNOLOGY_OPTIONS.map((tech) => {
+                        const active = group.technologies.includes(tech);
+                        return (
+                          <TouchableOpacity
+                            key={tech}
+                            onPress={() => toggleGroupItem(index, 'technologies', tech)}
+                            style={[styles.chip, active && styles.chipActive]}
+                          >
+                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                              {tech}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))}
+
+                <TouchableOpacity style={styles.addGroupBtn} onPress={addGroup}>
+                  <Text style={styles.addGroupText}>+ Add Another Group</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Existing Filters — visible but disabled when Custom Target Groups is ON */}
+            <View style={oldFiltersDisabled && styles.disabledBlock} pointerEvents={oldFiltersDisabled ? 'none' : 'auto'}>
+              <View style={styles.fieldWrapper}>
+                <Text style={styles.fieldLabel}>Target Departments</Text>
                 <DepartmentSelector
                   mode={departmentMode}
                   selected={selectedDepartments}
                   onModeChange={setDepartmentMode}
                   onToggle={toggleDepartment}
                 />
+                {errors.department ? <Text style={styles.errorText}>{errors.department}</Text> : null}
               </View>
-              {errors.department ? <Text style={styles.errorText}>{errors.department}</Text> : null}
-            </View>
 
-            <View style={[styles.fieldWrapper, excludeCurrentStudent && styles.disabledBlock]}>
-              <Text style={styles.fieldLabel}>Target Semester Range</Text>
-              <View style={styles.rangeRow}>
+              <View style={styles.fieldWrapper}>
+                <Text style={styles.fieldLabel}>Target Semester Range</Text>
+                <View style={styles.rangeRow}>
+                  <TouchableOpacity
+                    activeOpacity={0.75}
+                    disabled={oldFiltersDisabled}
+                    style={[styles.dropdown, styles.flex]}
+                    onPress={() => setShowFromModal(true)}
+                  >
+                    <Text style={semesterFrom ? styles.dropdownSelected : styles.dropdownPlaceholder}>
+                      From: {semesterFrom || 'None'}
+                    </Text>
+                    <Text style={styles.dropdownArrow}>▾</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    activeOpacity={0.75}
+                    disabled={oldFiltersDisabled}
+                    style={[styles.dropdown, styles.flex]}
+                    onPress={() => setShowToModal(true)}
+                  >
+                    <Text style={semesterTo ? styles.dropdownSelected : styles.dropdownPlaceholder}>
+                      To: {semesterTo || 'None'}
+                    </Text>
+                    <Text style={styles.dropdownArrow}>▾</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <View style={styles.fieldWrapper}>
+                <Text style={styles.fieldLabel}>Target Gender</Text>
                 <TouchableOpacity
                   activeOpacity={0.75}
-                  disabled={excludeCurrentStudent}
-                  style={[styles.dropdown, styles.flex]}
-                  onPress={() => setShowFromModal(true)}
+                  disabled={oldFiltersDisabled}
+                  style={styles.dropdown}
+                  onPress={() => setShowGenderModal(true)}
                 >
-                  <Text style={semesterFrom ? styles.dropdownSelected : styles.dropdownPlaceholder}>
-                    From: {semesterFrom || 'None'}
+                  <Text style={genderTarget ? styles.dropdownSelected : styles.dropdownPlaceholder}>
+                    {genderTarget || 'None'}
                   </Text>
                   <Text style={styles.dropdownArrow}>▾</Text>
                 </TouchableOpacity>
+              </View>
 
-                <TouchableOpacity
-                  activeOpacity={0.75}
-                  disabled={excludeCurrentStudent}
-                  style={[styles.dropdown, styles.flex]}
-                  onPress={() => setShowToModal(true)}
-                >
-                  <Text style={semesterTo ? styles.dropdownSelected : styles.dropdownPlaceholder}>
-                    To: {semesterTo || 'None'}
-                  </Text>
-                  <Text style={styles.dropdownArrow}>▾</Text>
-                </TouchableOpacity>
+              <View style={styles.fieldWrapper}>
+                <Text style={styles.fieldLabel}>Target Section (Optional)</Text>
+                <TextInput
+                  style={[styles.input, oldFiltersDisabled && styles.disabledInput]}
+                  placeholder="e.g. 7B, 6A (Leave empty for all sections)"
+                  placeholderTextColor={COLORS.placeholder}
+                  value={sectionTarget}
+                  editable={!oldFiltersDisabled}
+                  onChangeText={setSectionTarget}
+                />
               </View>
             </View>
 
-            <View style={[styles.fieldWrapper, excludeCurrentStudent && styles.disabledBlock]}>
-              <Text style={styles.fieldLabel}>Target Gender</Text>
-              <TouchableOpacity
-                activeOpacity={0.75}
-                disabled={excludeCurrentStudent}
-                style={styles.dropdown}
-                onPress={() => setShowGenderModal(true)}
-              >
-                <Text style={genderTarget ? styles.dropdownSelected : styles.dropdownPlaceholder}>
-                  {genderTarget || 'None'}
-                </Text>
-                <Text style={styles.dropdownArrow}>▾</Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.fieldWrapper}>
-              <Text style={styles.fieldLabel}>Target Section (Optional)</Text>
-              <TextInput
-                style={[styles.input, excludeCurrentStudent && styles.disabledInput]}
-                placeholder="e.g. 7B, 6A (Leave empty for all sections)"
-                placeholderTextColor={COLORS.placeholder}
-                value={sectionTarget}
-                editable={!excludeCurrentStudent}
-                onChangeText={setSectionTarget}
-              />
-
+            <View style={[styles.fieldWrapper, useMultiGroups && styles.disabledBlock]} pointerEvents={useMultiGroups ? 'none' : 'auto'}>
               <TouchableOpacity
                 activeOpacity={0.75}
                 style={styles.excludeCheckboxRow}
@@ -400,7 +628,7 @@ const AdminPostNotice = ({ navigation }) => {
               ) : null}
             </View>
 
-            <View style={[styles.fieldWrapper, styles.lastField]}>
+            <View style={[styles.fieldWrapper, styles.lastField, useMultiGroups && styles.disabledBlock]} pointerEvents={useMultiGroups ? 'none' : 'auto'}>
               <View style={styles.switchRow}>
                 <View style={styles.switchTextCol}>
                   <Text style={[styles.fieldLabel, styles.switchLabel]}>Include Alumni</Text>
@@ -411,6 +639,7 @@ const AdminPostNotice = ({ navigation }) => {
 
                 <Switch
                   value={includeAlumni}
+                  disabled={useMultiGroups}
                   onValueChange={(val) => {
                     setIncludeAlumni(val);
                     if (!val) {
@@ -421,7 +650,7 @@ const AdminPostNotice = ({ navigation }) => {
                 />
               </View>
 
-              {includeAlumni && (
+              {includeAlumni && !useMultiGroups && (
                 <View style={styles.alumniBox}>
                   <Text style={styles.miniLabel}>Alumni Employment Status</Text>
                   <TouchableOpacity
@@ -559,6 +788,11 @@ const styles = StyleSheet.create({
   excludeHint: { fontSize: 11, color: COLORS.accentGreen, marginTop: 6, fontWeight: '600', lineHeight: 16 },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   alumniBox: { marginTop: 12, padding: 14, borderRadius: 14, backgroundColor: COLORS.background },
+  groupHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  groupTitle: { fontSize: 14, fontWeight: '800', color: COLORS.textPrimary },
+  removeGroupText: { fontSize: 12, fontWeight: '700', color: COLORS.errorRed },
+  addGroupBtn: { marginTop: 12, paddingVertical: 12, borderRadius: 12, borderWidth: 1.5, borderColor: COLORS.accentGreen, alignItems: 'center' },
+  addGroupText: { fontSize: 13, fontWeight: '700', color: COLORS.accentGreen },
   miniLabel: { fontSize: 12, fontWeight: '700', color: COLORS.textSubtitle, marginBottom: 8 },
   miniLabelSpaced: { fontSize: 12, fontWeight: '700', color: COLORS.textSubtitle, marginTop: 14, marginBottom: 8 },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

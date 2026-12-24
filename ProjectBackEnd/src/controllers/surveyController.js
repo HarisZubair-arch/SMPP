@@ -22,6 +22,21 @@ function parseSemesterNum(semVal) {
     return match ? parseInt(match[0], 10) : null;
 }
 
+// Normalizes department codes (e.g. 'BSCS' -> 'CS', 'BSAI' -> 'AI', 'BSSE' -> 'SE')
+function normalizeDeptCode(code) {
+    if (!code) return '';
+    const clean = String(code).trim().toUpperCase();
+    const map = {
+        BSAI: 'AI',
+        AI: 'AI',
+        BSCS: 'CS',
+        CS: 'CS',
+        BSSE: 'SE',
+        SE: 'SE',
+    };
+    return map[clean] || clean;
+}
+
 // True if survey is closed manually or closes_at time has passed
 function isSurveyClosed(survey) {
     if (survey.status === 'closed') return true;
@@ -42,33 +57,121 @@ function semesterInRange(studentSemester, from, to) {
 // Can a student of this department see the survey?
 function departmentCanSee(item, department) {
     const mode = item.department_mode || 'all';
-    const targets = parseArrayField(item.department_targets).map((d) => String(d).trim().toLowerCase());
+    const targets = parseArrayField(item.department_targets).map(normalizeDeptCode).filter(Boolean);
     if (mode === 'all' || (targets.length === 0 && mode !== 'include')) return true;
     if (!department) return mode === 'exclude';
-    const dept = String(department).trim().toLowerCase();
+    const dept = normalizeDeptCode(department);
     const selected = targets.includes(dept);
     return mode === 'exclude' ? !selected : selected;
 }
 
-// Checks section, gender, alumni, and student targeting
+// Simple helper: checks if a student/alumni matches ONE custom group
+function matchesGroup(group, query) {
+    const {
+        department,
+        semester,
+        section,
+        gender,
+        status,
+        is_alumni,
+        employment_status,
+        technology,
+        technology_track,
+    } = query;
+
+    const viewerStatus = status
+        ? String(status).trim().toLowerCase()
+        : (String(is_alumni) === 'true' || String(is_alumni) === '1' ? 'alumni' : 'current');
+    const viewerTech = String(technology_track || technology || '').toLowerCase();
+
+    if (group.departments && group.departments.length > 0) {
+        const allowedDepts = group.departments.map(normalizeDeptCode);
+        const viewerDept = normalizeDeptCode(department);
+        if (!viewerDept || !allowedDepts.includes(viewerDept)) {
+            return false;
+        }
+    }
+    if (group.semesters && group.semesters.length > 0) {
+        const semNum = parseSemesterNum(semester);
+        const allowedSems = group.semesters.map(parseSemesterNum);
+        if (semNum === null || !allowedSems.includes(semNum)) {
+            return false;
+        }
+    }
+    if (group.sections && group.sections.length > 0) {
+        const viewerSec = String(section || '').trim().toLowerCase();
+        const foundSec = group.sections.some((s) =>
+            viewerSec.includes(String(s).trim().toLowerCase())
+        );
+        if (!viewerSec || !foundSec) {
+            return false;
+        }
+    }
+    if (group.gender && String(group.gender).toLowerCase() !== 'all') {
+        const viewerGender = String(gender || '').trim().toLowerCase();
+        if (!viewerGender || viewerGender !== String(group.gender).trim().toLowerCase()) {
+            return false;
+        }
+    }
+    if (group.status && group.status.length > 0) {
+        const allowedStatuses = group.status.map((s) => String(s).trim().toLowerCase());
+        if (!allowedStatuses.includes(viewerStatus)) {
+            return false;
+        }
+    }
+    if (group.employment_status && group.employment_status.length > 0) {
+        const allowedEmp = group.employment_status.map((e) => String(e).trim().toLowerCase());
+        const viewerEmp = String(employment_status || '').trim().toLowerCase();
+        if (!viewerEmp || !allowedEmp.includes(viewerEmp)) {
+            return false;
+        }
+    }
+    if (group.technologies && group.technologies.length > 0) {
+        const foundTech = group.technologies.some((t) =>
+            viewerTech.includes(String(t).trim().toLowerCase())
+        );
+        if (!foundTech) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Checks target_audience (custom groups) first, then falls back to old targeting
 function audienceCanSee(item, query) {
-    const { department, semester, section, gender, is_alumni, employment_status, technology } = query;
-    const isAlumniUser = String(is_alumni) === 'true' || String(is_alumni) === '1';
+    // New simple multi-group filter (target_audience)
+    if (item.target_audience) {
+        try {
+            const groups = JSON.parse(item.target_audience);
+            if (Array.isArray(groups) && groups.length > 0) {
+                return groups.some((g) => matchesGroup(g, query));
+            }
+        } catch {
+            // If JSON parse fails, fall back to old logic below
+        }
+    }
+
+    const { department, semester, section, gender, status, is_alumni, employment_status, technology, technology_track } = query;
+    const isAlumniUser =
+        String(status || '').toLowerCase() === 'alumni' ||
+        String(is_alumni) === 'true' ||
+        String(is_alumni) === '1';
 
     if (isAlumniUser && !item.include_alumni) return false;
     if (!isAlumniUser && item.exclude_current_student) return false;
 
     if (isAlumniUser) {
-        if (item.alumni_employment_status && employment_status !== item.alumni_employment_status) {
+        if (item.alumni_employment_status && String(employment_status || '').toLowerCase() !== String(item.alumni_employment_status).toLowerCase()) {
             return false;
         }
         const techs = parseArrayField(item.alumni_technologies).map((t) => String(t).trim().toLowerCase());
-        if (techs.length > 0 && (!technology || !techs.includes(String(technology).trim().toLowerCase()))) {
+        const viewerTech = String(technology_track || technology || '').trim().toLowerCase();
+        if (techs.length > 0 && (!viewerTech || !techs.some((t) => viewerTech.includes(t)))) {
             return false;
         }
     }
 
-    if (item.section && section && String(item.section).trim().toLowerCase() !== String(section).trim().toLowerCase()) {
+    if (item.section && section && !String(section).trim().toLowerCase().includes(String(item.section).trim().toLowerCase())) {
         return false;
     }
     if (item.gender && item.gender !== 'All' && gender && String(item.gender).toLowerCase() !== String(gender).toLowerCase()) {
@@ -95,6 +198,7 @@ const surveyController = {
                 section, include_alumni = false,
                 alumni_employment_status, alumni_technologies = [],
                 exclude_current_student = false,
+                target_audience = null,
             } = req.body;
 
             // Only admin can create surveys
@@ -109,6 +213,9 @@ const surveyController = {
             }
 
             const mode = ['all', 'include', 'exclude'].includes(department_mode) ? department_mode : 'all';
+            const targetAudienceJson = Array.isArray(target_audience) && target_audience.length > 0
+                ? JSON.stringify(target_audience)
+                : null;
             const pool = getPool();
 
             const inserted = await pool.request()
@@ -128,16 +235,17 @@ const surveyController = {
                 .input('alumni_employment_status', sql.NVarChar(60), alumni_employment_status || null)
                 .input('alumni_technologies', sql.NVarChar(sql.MAX), JSON.stringify(parseArrayField(alumni_technologies)))
                 .input('exclude_current_student', sql.Bit, exclude_current_student ? 1 : 0)
+                .input('target_audience', sql.NVarChar(sql.MAX), targetAudienceJson)
                 .query(`INSERT INTO SURVEYS
                         (title, description, image_url, closes_at, created_by, status,
                          department_mode, department_targets, semester_from, semester_to, gender,
                          section, include_alumni, alumni_employment_status, alumni_technologies,
-                         exclude_current_student)
+                         exclude_current_student, target_audience)
                         OUTPUT INSERTED.id
                         VALUES (@title, @description, @image_url, @closes_at, @created_by, @status,
                                 @department_mode, @department_targets, @semester_from, @semester_to, @gender,
                                 @section, @include_alumni, @alumni_employment_status, @alumni_technologies,
-                                @exclude_current_student)`);
+                                @exclude_current_student, @target_audience)`);
 
             const surveyId = inserted.recordset[0].id;
 
@@ -163,7 +271,7 @@ const surveyController = {
                 "SELECT id, title, description, image_url, closes_at, created_by, status, " +
                 "department_mode, department_targets, semester_from, semester_to, gender, " +
                 "section, include_alumni, alumni_employment_status, alumni_technologies, " +
-                "exclude_current_student, created_at " +
+                "exclude_current_student, target_audience, created_at " +
                 "FROM SURVEYS WHERE status = 'active' ORDER BY created_at DESC"
             );
 

@@ -51,6 +51,7 @@ const noticeRequestController = {
                 alumni_employment_status = null,
                 alumni_technologies = [],
                 exclude_current_student = false,
+                target_audience = null,
             } = req.body;
 
             if (!student_id || !title || !category) {
@@ -72,6 +73,8 @@ const noticeRequestController = {
             const techArray = alumniFlag ? parseTechArray(alumni_technologies) : [];
             const techJsonValue = alumniFlag ? JSON.stringify(techArray) : null;
 
+            const targetAudienceJson = target_audience ? JSON.stringify(target_audience) : null;
+
             const pool = getPool();
 
             await pool.request()
@@ -90,9 +93,10 @@ const noticeRequestController = {
                 .input('alumni_employment_status', sql.NVarChar(50), empStatusValue)
                 .input('alumni_technologies', sql.NVarChar(sql.MAX), techJsonValue)
                 .input('exclude_current_student', sql.Bit, excludeStudentFlag)
+                .input('target_audience', sql.NVarChar(sql.MAX), targetAudienceJson)
                 .query(`INSERT INTO NOTICE_REQUESTS
-          (student_id, title, category, description, image_url, department_mode, department_targets, semester_from, semester_to, gender, section, include_alumni, alumni_employment_status, alumni_technologies, exclude_current_student)
-          VALUES (@student_id, @title, @category, @description, @image_url, @department_mode, @department_targets, @semester_from, @semester_to, @gender, @section, @include_alumni, @alumni_employment_status, @alumni_technologies, @exclude_current_student)`);
+          (student_id, title, category, description, image_url, department_mode, department_targets, semester_from, semester_to, gender, section, include_alumni, alumni_employment_status, alumni_technologies, exclude_current_student, target_audience)
+          VALUES (@student_id, @title, @category, @description, @image_url, @department_mode, @department_targets, @semester_from, @semester_to, @gender, @section, @include_alumni, @alumni_employment_status, @alumni_technologies, @exclude_current_student, @target_audience)`);
 
             res.status(201).json({ message: 'Notice request submitted. Waiting for admin approval.' });
         } catch (err) {
@@ -203,9 +207,10 @@ const noticeRequestController = {
                     .input('alumni_employment_status', sql.NVarChar(50), empStatusValue)
                     .input('alumni_technologies', sql.NVarChar(sql.MAX), techJsonValue)
                     .input('exclude_current_student', sql.Bit, excludeStudentFlag)
+                    .input('target_audience', sql.NVarChar(sql.MAX), noticeRequest.target_audience || null)
                     .query(`INSERT INTO NOTICES
-            (posted_by, title, category, description, image_url, department_mode, department_targets, semester_from, semester_to, gender, section, include_alumni, alumni_employment_status, alumni_technologies, exclude_current_student)
-            VALUES (@posted_by, @title, @category, @description, @image_url, @department_mode, @department_targets, @semester_from, @semester_to, @gender, @section, @include_alumni, @alumni_employment_status, @alumni_technologies, @exclude_current_student)`);
+            (posted_by, title, category, description, image_url, department_mode, department_targets, semester_from, semester_to, gender, section, include_alumni, alumni_employment_status, alumni_technologies, exclude_current_student, target_audience)
+            VALUES (@posted_by, @title, @category, @description, @image_url, @department_mode, @department_targets, @semester_from, @semester_to, @gender, @section, @include_alumni, @alumni_employment_status, @alumni_technologies, @exclude_current_student, @target_audience)`);
             }
 
             res.json({ message: `Request ${status} successfully.` });

@@ -38,6 +38,11 @@ const StudentSurveys = ({ navigation }) => {
 
   const targetDepartment = student?.program || student?.department;
   const semester = student?.semester;
+  const section = student?.section;
+  const gender = student?.gender;
+  const status = student?.status || 'current';
+  const employmentStatus = student?.employment_status;
+  const technologyTrack = student?.technology_track;
 
   const [surveys, setSurveys] = useState([]);
   const [votedIds, setVotedIds] = useState([]);
@@ -76,7 +81,19 @@ const StudentSurveys = ({ navigation }) => {
   const loadSurveys = useCallback(async () => {
     setError('');
     try {
-      const data = await surveyApi.getSurveys({ department: targetDepartment, semester });
+      const payload = {
+        department: targetDepartment,
+        semester,
+        section,
+        gender,
+        status,
+        employment_status: employmentStatus,
+        technology_track: technologyTrack,
+      };
+      console.log('STUDENT OBJECT:', student);
+      console.log('SURVEY FILTER SENT:', payload);
+
+      const data = await surveyApi.getSurveys(payload);
       const list = Array.isArray(data) ? data : [];
       setSurveys(list);
       await loadClosedResults(list);
@@ -86,7 +103,17 @@ const StudentSurveys = ({ navigation }) => {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [targetDepartment, semester, loadClosedResults]);
+  }, [
+    student,
+    targetDepartment,
+    semester,
+    section,
+    gender,
+    status,
+    employmentStatus,
+    technologyTrack,
+    loadClosedResults,
+  ]);
 
   useEffect(() => {
     loadSurveys();
@@ -210,7 +237,6 @@ const StudentSurveys = ({ navigation }) => {
 
   return (
     <View style={styles.container}>
-      {/* Top Green Header Bar */}
       <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
         <View style={styles.headerRow}>
           <TouchableOpacity
@@ -256,26 +282,9 @@ const styles = StyleSheet.create({
   headerSpacer: { width: 34 },
   loader: { marginTop: 40 },
   listContent: { paddingHorizontal: 16, paddingTop: 16 },
-  card: {
-    backgroundColor: COLORS.white,
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 14,
-    elevation: 2,
-  },
-  bannerImage: {
-    width: '100%',
-    height: 150,
-    borderRadius: 12,
-    marginBottom: 12,
-    backgroundColor: COLORS.cardFill,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
+  card: { backgroundColor: COLORS.white, borderRadius: 18, padding: 16, marginBottom: 14, elevation: 2 },
+  bannerImage: { width: '100%', height: 150, borderRadius: 12, marginBottom: 12, backgroundColor: COLORS.cardFill },
+  metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 },
   badgeOpen: { backgroundColor: COLORS.lightGreen },
   badgeClosed: { backgroundColor: COLORS.cardFill },
@@ -285,47 +294,20 @@ const styles = StyleSheet.create({
   deadlineText: { fontSize: 11, color: COLORS.textSubtitle, fontWeight: '600' },
   surveyTitle: { fontSize: 16, fontWeight: '800', color: COLORS.textPrimary, marginBottom: 4 },
   surveyDesc: { fontSize: 13, color: COLORS.textSubtitle, marginBottom: 12, lineHeight: 18 },
-  optionBtn: {
-    backgroundColor: COLORS.lightGreen,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: COLORS.cardFill,
-  },
+  optionBtn: { backgroundColor: COLORS.lightGreen, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 13, marginBottom: 8, borderWidth: 1, borderColor: COLORS.cardFill },
   optionBtnDisabled: { opacity: 0.5 },
   optionText: { fontSize: 14, color: COLORS.textPrimary, fontWeight: '600' },
   votedText: { color: COLORS.successGreen, fontWeight: '700', marginTop: 4 },
-  resultsBox: {
-    backgroundColor: COLORS.cardFill,
-    borderRadius: 14,
-    padding: 12,
-    marginTop: 4,
-  },
-  resultsHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
+  resultsBox: { backgroundColor: COLORS.cardFill, borderRadius: 14, padding: 12, marginTop: 4 },
+  resultsHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   resultsTitle: { fontSize: 13, fontWeight: '800', color: COLORS.textPrimary },
   totalVotesText: { fontSize: 12, fontWeight: '700', color: COLORS.textSubtitle },
   resultRow: { marginBottom: 10 },
   resultTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
   resultLabel: { fontSize: 13, color: COLORS.textPrimary, fontWeight: '600' },
   resultPct: { fontSize: 12, color: COLORS.textSubtitle, fontWeight: '700' },
-  barBg: {
-    height: 8,
-    borderRadius: 6,
-    backgroundColor: COLORS.white,
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: '100%',
-    borderRadius: 6,
-    backgroundColor: COLORS.primaryGreen,
-  },
+  barBg: { height: 8, borderRadius: 6, backgroundColor: COLORS.white, overflow: 'hidden' },
+  barFill: { height: '100%', borderRadius: 6, backgroundColor: COLORS.primaryGreen },
   emptyText: { textAlign: 'center', color: COLORS.textSubtitle, marginTop: 40 },
 });
 
