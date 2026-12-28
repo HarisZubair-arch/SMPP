@@ -6,6 +6,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 // FROM the screens folder: the files you made in steps 2 and 3
 import TeacherDashboard from '../screens/teacher/TeacherDashboard';
 import TeacherProfile from '../screens/teacher/TeacherProfile';
+import TeacherStudentDirectory from '../screens/teacher/TeacherStudentDirectory';
 import TeacherNoticeBoard from '../screens/teacher/TeacherNoticeBoard';
 import { COLORS } from '../theme';
 
@@ -31,6 +32,12 @@ const TeacherNavigator = () => (
   name="Notices"
   component={TeacherNoticeBoard}
   options={{ tabBarIcon: () => <Text>📋</Text> }}
+/>
+
+<Tab.Screen
+  name="Students"
+  component={TeacherStudentDirectory}
+  options={{ tabBarIcon: () => <Text>🎓</Text> }}
 />
 
     <Tab.Screen
