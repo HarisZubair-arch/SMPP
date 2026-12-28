@@ -6,10 +6,10 @@ const authController = {
             const { email, password, role } = req.body;
 
             // Login request mein aane wala data check karne ke liye log
-            console.log("-----------------------------------------");
-            console.log("📥 Incoming Login Request Body:", req.body);
-            console.log(`Email: "${email}", Password: "${password}", Role: "${role}"`);
-            console.log("-----------------------------------------");
+            //console.log("-----------------------------------------");
+            //console.log("📥 Incoming Login Request Body:", req.body);
+            //console.log(`Email: "${email}", Password: "${password}", Role: "${role}"`);
+            //console.log("-----------------------------------------");
 
             // Email, password aur role teeno aana zaroori hai
             if (!email || !password || !role) {
@@ -85,6 +85,28 @@ const authController = {
                     message: 'Login successful',
                     user,
                     admin: adminResult.recordset[0],
+                });
+            }
+            // Agar login karne wala teacher hai to TEACHERS table se profile la rahe hain
+            // (we only get here after the USERS check above passed, and `user` is the row it found)
+            if (role === 'teacher') {
+                const teacherResult = await pool.request()
+                    // user.id comes from the USERS row found above, not from the app
+                    .input('user_id', sql.Int, user.id)
+                    .query('SELECT id, teacher_code, designation, phone FROM TEACHERS WHERE user_id = @user_id');
+
+                // USERS says "teacher" but there is no TEACHERS row: answer 404, same as students and admins
+                if (!teacherResult.recordset[0]) {
+                    console.log("❌ Teacher profile not found for user_id:", user.id);
+                    return res.status(404).json({ message: 'Teacher profile not found' });
+                }
+
+                console.log("👩‍🏫 Teacher Profile Loaded Successfully");
+                // The app saves this answer as `session`, so session.teacher is available on every screen
+                return res.json({
+                    message: 'Login successful',
+                    user,
+                    teacher: teacherResult.recordset[0],
                 });
             }
 

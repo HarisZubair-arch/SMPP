@@ -16,6 +16,7 @@ const path = require('path');
 const commentRoutes = require('./routes/commentRoutes');
 const surveyRoutes = require('./routes/surveyRoutes');
 const courseRoutes = require('./routes/courseRoutes');
+const teacherRoutes = require('./routes/teacherRoutes');
 
 const app = express();
 
@@ -35,6 +36,7 @@ app.use('/api/uploads', uploadRoutes);
 app.use('/api', commentRoutes);
 app.use('/api/surveys', surveyRoutes);
 app.use('/api/courses', courseRoutes);
+app.use('/api/teachers', teacherRoutes);
 
 app.get('/', (req, res) => {
     res.json({ message: 'BIIT Portal API is running!' });

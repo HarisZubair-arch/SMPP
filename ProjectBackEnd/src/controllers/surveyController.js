@@ -152,8 +152,10 @@ const surveyController = {
             } = req.body;
 
             const userRole = String(req.user?.role || role || 'admin').toLowerCase();
-            if (userRole !== 'admin') {
-                return res.status(403).json({ message: 'Only admin can create surveys.' });
+            // userRole comes from the request body (the app sends session.user.role).
+            // Both admin and teacher may create surveys, and neither needs approval, because there is no approval step.
+            if (userRole !== 'admin' && userRole !== 'teacher') {
+                return res.status(403).json({ message: 'Only admin or teacher can create surveys.' });
             }
 
             if (!title || !created_by || !Array.isArray(options) || options.length < 2) {
@@ -234,8 +236,11 @@ const surveyController = {
                 options: allOptions.filter((o) => o.survey_id === s.id),
             }));
 
-            const isAdmin = String(req.query.role || req.user?.role || '').toLowerCase() === 'admin';
-            const visible = isAdmin ? withOptions : withOptions.filter((s) => audienceCanSee(s, req.query));
+            // role comes from the URL (?role=teacher) that the screen sends
+            const viewerRole = String(req.query.role || req.user?.role || '').toLowerCase();
+            // Staff (admin or teacher) see all surveys; students only see the ones meant for them
+            const isStaff = viewerRole === 'admin' || viewerRole === 'teacher';
+            const visible = isStaff ? withOptions : withOptions.filter((s) => audienceCanSee(s, req.query));
 
             res.json(visible);
         } catch (err) {
