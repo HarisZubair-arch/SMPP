@@ -29,6 +29,16 @@ const CATEGORY_COLORS = {
   Facility: { bg: '#fce4ec', text: '#880e4f' },
 };
 
+const DEPT_NAMES = {
+  BSCS: 'Computer Science',
+  CS: 'Computer Science',
+  BSSE: 'Software Engineering',
+  SE: 'Software Engineering',
+  BSAI: 'AI (Artificial Intelligence)',
+  AI: 'AI (Artificial Intelligence)',
+  ALUMNI: 'Alumni',
+};
+
 const formatDate = (iso) => {
   if (!iso) return '';
   return new Date(iso).toLocaleDateString('en-US', {
@@ -67,25 +77,47 @@ function parseJsonList(val) {
   }
 }
 
-const NoticeSeparator = () => <View style={styles.listSeparator} />;
-
 const audienceOf = (item) => {
-  const targets = parseJsonList(item.department_targets);
-  const names = {
-    BSCS: 'Computer Science',
-    CS: 'Computer Science',
-    BSSE: 'Software Engineering',
-    SE: 'Software Engineering',
-    BSAI: 'AI (Artificial Intelligence)',
-    AI: 'AI (Artificial Intelligence)',
-    ALUMNI: 'Alumni',
-  };
+  // 1. Check Custom Target Groups first
+  if (item.target_audience) {
+    let groups = [];
+    try {
+      groups = Array.isArray(item.target_audience)
+        ? item.target_audience
+        : JSON.parse(item.target_audience);
+    } catch {
+      groups = [];
+    }
 
+    if (groups.length > 0) {
+      const text = [];
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        const parts = [];
+
+        if (g.departments && g.departments.length > 0) parts.push(g.departments.join(', '));
+        else parts.push('All Depts');
+
+        if (g.semesters && g.semesters.length > 0) parts.push('Sem ' + g.semesters.join(', '));
+        if (g.sections && g.sections.length > 0) parts.push('Sec ' + g.sections.join(', '));
+        if (g.gender && g.gender !== 'All') parts.push(g.gender);
+        if (g.status && g.status.length > 0) parts.push(g.status.join('/'));
+        if (g.employment_status && g.employment_status.length > 0) parts.push(g.employment_status.join(', '));
+        if (g.technologies && g.technologies.length > 0) parts.push('Tech: ' + g.technologies.join(', '));
+
+        text.push('Group ' + (i + 1) + ': ' + parts.join(' · '));
+      }
+      return text.join(' | ');
+    }
+  }
+
+  // 2. Old filters fallback (if no custom groups)
+  const targets = parseJsonList(item.department_targets);
   const dept =
     item.department_mode === 'include'
-      ? `Only ${targets.map((code) => names[code] || code).join(', ')}`
+      ? `Only ${targets.map((code) => DEPT_NAMES[code] || code).join(', ')}`
       : item.department_mode === 'exclude'
-        ? `All except ${targets.map((code) => names[code] || code).join(', ')}`
+        ? `All except ${targets.map((code) => DEPT_NAMES[code] || code).join(', ')}`
         : 'All Departments';
 
   const sem =
@@ -95,24 +127,11 @@ const audienceOf = (item) => {
 
   let base = `${dept} · ${sem}`;
 
-  const courseNames = parseJsonList(item.course_names);
-  const courseIds = parseJsonList(item.course_targets);
-  if (courseNames.length > 0) {
-    base += ` · Courses: ${courseNames.join(', ')}`;
-  } else if (courseIds.length > 0) {
-    base += ` · Course IDs: ${courseIds.join(', ')}`;
-  }
-
   if (item.include_alumni) {
-    const parts = ['Alumni'];
+    base += ' · Alumni';
     if (item.alumni_employment_status && item.alumni_employment_status !== 'All') {
-      parts.push(item.alumni_employment_status);
+      base += ` (${item.alumni_employment_status})`;
     }
-    const techs = parseJsonList(item.alumni_technologies);
-    if (techs.length > 0) {
-      parts.push(`Tech: ${techs.join(', ')}`);
-    }
-    base += ` · ${parts.join(' · ')}`;
   }
 
   if (item.exclude_current_student) {
@@ -120,6 +139,33 @@ const audienceOf = (item) => {
   }
 
   return base;
+};
+
+const NoticeSeparator = () => <View style={styles.listSeparator} />;
+
+const NoticeBadges = ({ notice, showOfficial = false }) => {
+  const cat = CATEGORY_COLORS[notice.category] || {
+    bg: COLORS.lightGreen,
+    text: COLORS.accentGreen,
+  };
+  return (
+    <View style={styles.modalBadgeRow}>
+      {showOfficial ? (
+        <View style={styles.officialBadge}>
+          <Text style={styles.officialText}>● OFFICIAL</Text>
+        </View>
+      ) : (
+        <View style={[styles.tag, { backgroundColor: cat.bg }]}>
+          <Text style={[styles.tagText, { color: cat.text }]}>{notice.category}</Text>
+        </View>
+      )}
+      {notice.include_alumni ? (
+        <View style={styles.alumniBadge}>
+          <Text style={styles.alumniBadgeText}>ALUMNI</Text>
+        </View>
+      ) : null}
+    </View>
+  );
 };
 
 const AdminNoticeBoard = ({ navigation, route }) => {
@@ -248,7 +294,6 @@ const AdminNoticeBoard = ({ navigation, route }) => {
     ]);
   };
 
-  const canDelete = () => true;
   const canSubmitComment = (commentText.trim().length > 0 || !!commentImage) && !postingComment;
 
   const handleDelete = (id) => {
@@ -284,14 +329,7 @@ const AdminNoticeBoard = ({ navigation, route }) => {
         onPress={() => setSelectedNotice(item)}
       >
         <View style={styles.badgeRow}>
-          <View style={styles.officialBadge}>
-            <Text style={styles.officialText}>● OFFICIAL</Text>
-          </View>
-          {item.include_alumni ? (
-            <View style={styles.alumniBadge}>
-              <Text style={styles.alumniBadgeText}>ALUMNI</Text>
-            </View>
-          ) : null}
+          <NoticeBadges notice={item} showOfficial />
         </View>
 
         <View style={styles.cardTop}>
@@ -409,29 +447,10 @@ const AdminNoticeBoard = ({ navigation, route }) => {
               <>
                 <View style={styles.modalHandle} />
 
-                {(() => {
-                  const cat = CATEGORY_COLORS[selectedNotice.category] || {
-                    bg: COLORS.lightGreen,
-                    text: COLORS.accentGreen,
-                  };
-                  return (
-                    <View style={styles.modalTopRow}>
-                      <View style={styles.modalBadgeRow}>
-                        <View style={[styles.tag, { backgroundColor: cat.bg }]}>
-                          <Text style={[styles.tagText, { color: cat.text }]}>
-                            {selectedNotice.category}
-                          </Text>
-                        </View>
-                        {selectedNotice.include_alumni ? (
-                          <View style={styles.alumniBadge}>
-                            <Text style={styles.alumniBadgeText}>ALUMNI</Text>
-                          </View>
-                        ) : null}
-                      </View>
-                      <Text style={styles.cardDate}>{formatDate(selectedNotice.created_at)}</Text>
-                    </View>
-                  );
-                })()}
+                <View style={styles.modalTopRow}>
+                  <NoticeBadges notice={selectedNotice} />
+                  <Text style={styles.cardDate}>{formatDate(selectedNotice.created_at)}</Text>
+                </View>
 
                 <Text style={styles.modalTitle}>{selectedNotice.title}</Text>
                 {selectedNotice.notice_date ? (
@@ -496,15 +515,13 @@ const AdminNoticeBoard = ({ navigation, route }) => {
                           ) : null}
                         </View>
 
-                        {canDelete(c) && (
-                          <TouchableOpacity
-                            activeOpacity={0.75}
-                            onPress={() => handleDeleteComment(c)}
-                            style={styles.commentDeleteBtn}
-                          >
-                            <Text style={styles.commentDeleteIcon}>🗑</Text>
-                          </TouchableOpacity>
-                        )}
+                        <TouchableOpacity
+                          activeOpacity={0.75}
+                          onPress={() => handleDeleteComment(c)}
+                          style={styles.commentDeleteBtn}
+                        >
+                          <Text style={styles.commentDeleteIcon}>🗑</Text>
+                        </TouchableOpacity>
                       </View>
                     ))
                   )}
@@ -554,9 +571,7 @@ const AdminNoticeBoard = ({ navigation, route }) => {
                     onPress={handleAddComment}
                     disabled={!canSubmitComment}
                   >
-                    <Text style={styles.commentSendText}>
-                      {postingComment ? '...' : 'Send'}
-                    </Text>
+                    <Text style={styles.commentSendText}>{postingComment ? '...' : 'Send'}</Text>
                   </TouchableOpacity>
                 </View>
 

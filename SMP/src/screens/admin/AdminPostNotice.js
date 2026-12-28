@@ -26,7 +26,10 @@ const CATEGORY_OPTIONS = ['Academic', 'Facility', 'Event', 'Update'];
 const DEPT_OPTIONS = ['CS', 'SE', 'AI'];
 const SEMESTER_OPTIONS = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
 const GENDER_OPTIONS = ['All', 'Male', 'Female'];
-const STATUS_OPTIONS = ['current', 'alumni'];
+const STATUS_OPTIONS = [
+  { label: 'Current Student', value: 'current' },
+  { label: 'Alumni', value: 'alumni' },
+];
 const ALUMNI_EMPLOYMENT_OPTIONS = [
   'All',
   'Employed',
@@ -60,6 +63,48 @@ const createEmptyGroup = () => ({
   technologies: [],
   sectionText: '',
 });
+
+// Single-select chip row
+const ChipRow = ({ items, value, onChange }) => (
+  <View style={styles.chipWrap}>
+    {items.map((item) => {
+      const active = value === item;
+      return (
+        <TouchableOpacity
+          key={item}
+          activeOpacity={0.75}
+          onPress={() => onChange(item)}
+          style={[styles.chip, active && styles.chipActive]}
+        >
+          <Text style={[styles.chipText, active && styles.chipTextActive]}>{item}</Text>
+        </TouchableOpacity>
+      );
+    })}
+  </View>
+);
+
+// Multi-select chip row (supports plain strings or { label, value } objects)
+const MultiChipRow = ({ items, selected, onToggle, showCheck = false }) => (
+  <View style={styles.chipWrap}>
+    {items.map((item) => {
+      const value = typeof item === 'object' ? item.value : item;
+      const label = typeof item === 'object' ? item.label : item;
+      const active = selected.includes(value);
+      return (
+        <TouchableOpacity
+          key={value}
+          activeOpacity={0.75}
+          onPress={() => onToggle(value)}
+          style={[styles.chip, active && styles.chipActive]}
+        >
+          <Text style={[styles.chipText, active && styles.chipTextActive]}>
+            {showCheck && active ? `✓ ${label}` : label}
+          </Text>
+        </TouchableOpacity>
+      );
+    })}
+  </View>
+);
 
 const DropdownModal = ({ visible, onClose, options, onSelect, selected, title: modalTitle }) => (
   <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -134,6 +179,12 @@ const AdminPostNotice = ({ navigation }) => {
 
   const oldFiltersDisabled = useMultiGroups || excludeCurrentStudent;
 
+  const toggleItem = (setter, value) => {
+    setter((current) =>
+      current.includes(value) ? current.filter((item) => item !== value) : [...current, value]
+    );
+  };
+
   const handleToggleExcludeCurrentStudent = () => {
     setExcludeCurrentStudent((prev) => {
       const nextVal = !prev;
@@ -153,23 +204,8 @@ const AdminPostNotice = ({ navigation }) => {
     });
   };
 
-  const toggleDepartment = (code) =>
-    setSelectedDepartments((current) =>
-      current.includes(code) ? current.filter((item) => item !== code) : [...current, code]
-    );
-
-  const toggleAlumniTech = (tech) =>
-    setSelectedAlumniTechs((current) =>
-      current.includes(tech) ? current.filter((item) => item !== tech) : [...current, tech]
-    );
-
-  const addGroup = () => {
-    setGroups((prev) => [...prev, createEmptyGroup()]);
-  };
-
-  const removeGroup = (index) => {
-    setGroups((prev) => prev.filter((_, i) => i !== index));
-  };
+  const addGroup = () => setGroups((prev) => [...prev, createEmptyGroup()]);
+  const removeGroup = (index) => setGroups((prev) => prev.filter((_, i) => i !== index));
 
   const toggleGroupItem = (index, field, value) => {
     setGroups((prev) =>
@@ -185,9 +221,7 @@ const AdminPostNotice = ({ navigation }) => {
   };
 
   const setGroupField = (index, field, value) => {
-    setGroups((prev) =>
-      prev.map((g, i) => (i === index ? { ...g, [field]: value } : g))
-    );
+    setGroups((prev) => prev.map((g, i) => (i === index ? { ...g, [field]: value } : g)));
   };
 
   const validate = () => {
@@ -415,40 +449,18 @@ const AdminPostNotice = ({ navigation }) => {
                     </View>
 
                     <Text style={styles.miniLabel}>Departments (empty = All)</Text>
-                    <View style={styles.chipWrap}>
-                      {DEPT_OPTIONS.map((dept) => {
-                        const active = group.departments.includes(dept);
-                        return (
-                          <TouchableOpacity
-                            key={dept}
-                            onPress={() => toggleGroupItem(index, 'departments', dept)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {dept}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <MultiChipRow
+                      items={DEPT_OPTIONS}
+                      selected={group.departments}
+                      onToggle={(val) => toggleGroupItem(index, 'departments', val)}
+                    />
 
                     <Text style={styles.miniLabelSpaced}>Semesters (empty = All)</Text>
-                    <View style={styles.chipWrap}>
-                      {SEMESTER_OPTIONS.map((sem) => {
-                        const active = group.semesters.includes(sem);
-                        return (
-                          <TouchableOpacity
-                            key={sem}
-                            onPress={() => toggleGroupItem(index, 'semesters', sem)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {sem}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <MultiChipRow
+                      items={SEMESTER_OPTIONS}
+                      selected={group.semesters}
+                      onToggle={(val) => toggleGroupItem(index, 'semesters', val)}
+                    />
 
                     <Text style={styles.miniLabelSpaced}>Sections (comma separated, optional)</Text>
                     <TextInput
@@ -460,76 +472,32 @@ const AdminPostNotice = ({ navigation }) => {
                     />
 
                     <Text style={styles.miniLabelSpaced}>Gender</Text>
-                    <View style={styles.chipWrap}>
-                      {GENDER_OPTIONS.map((gOpt) => {
-                        const active = group.gender === gOpt;
-                        return (
-                          <TouchableOpacity
-                            key={gOpt}
-                            onPress={() => setGroupField(index, 'gender', gOpt)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {gOpt}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <ChipRow
+                      items={GENDER_OPTIONS}
+                      value={group.gender}
+                      onChange={(val) => setGroupField(index, 'gender', val)}
+                    />
 
                     <Text style={styles.miniLabelSpaced}>Status (empty = Both)</Text>
-                    <View style={styles.chipWrap}>
-                      {STATUS_OPTIONS.map((st) => {
-                        const active = group.status.includes(st);
-                        return (
-                          <TouchableOpacity
-                            key={st}
-                            onPress={() => toggleGroupItem(index, 'status', st)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {st === 'alumni' ? 'Alumni' : 'Current Student'}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <MultiChipRow
+                      items={STATUS_OPTIONS}
+                      selected={group.status}
+                      onToggle={(val) => toggleGroupItem(index, 'status', val)}
+                    />
 
                     <Text style={styles.miniLabelSpaced}>Employment Status (optional)</Text>
-                    <View style={styles.chipWrap}>
-                      {GROUP_EMPLOYMENT_OPTIONS.map((emp) => {
-                        const active = group.employment_status.includes(emp);
-                        return (
-                          <TouchableOpacity
-                            key={emp}
-                            onPress={() => toggleGroupItem(index, 'employment_status', emp)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {emp}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <MultiChipRow
+                      items={GROUP_EMPLOYMENT_OPTIONS}
+                      selected={group.employment_status}
+                      onToggle={(val) => toggleGroupItem(index, 'employment_status', val)}
+                    />
 
                     <Text style={styles.miniLabelSpaced}>Technologies (optional)</Text>
-                    <View style={styles.chipWrap}>
-                      {ALUMNI_TECHNOLOGY_OPTIONS.map((tech) => {
-                        const active = group.technologies.includes(tech);
-                        return (
-                          <TouchableOpacity
-                            key={tech}
-                            onPress={() => toggleGroupItem(index, 'technologies', tech)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {tech}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <MultiChipRow
+                      items={ALUMNI_TECHNOLOGY_OPTIONS}
+                      selected={group.technologies}
+                      onToggle={(val) => toggleGroupItem(index, 'technologies', val)}
+                    />
                   </View>
                 ))}
 
@@ -547,7 +515,7 @@ const AdminPostNotice = ({ navigation }) => {
                   mode={departmentMode}
                   selected={selectedDepartments}
                   onModeChange={setDepartmentMode}
-                  onToggle={toggleDepartment}
+                  onToggle={(val) => toggleItem(setSelectedDepartments, val)}
                 />
                 {errors.department ? <Text style={styles.errorText}>{errors.department}</Text> : null}
               </View>
@@ -665,23 +633,12 @@ const AdminPostNotice = ({ navigation }) => {
                   <Text style={styles.miniLabelSpaced}>
                     Alumni Technology Track (Optional — select multiple)
                   </Text>
-                  <View style={styles.chipWrap}>
-                    {ALUMNI_TECHNOLOGY_OPTIONS.map((tech) => {
-                      const active = selectedAlumniTechs.includes(tech);
-                      return (
-                        <TouchableOpacity
-                          key={tech}
-                          activeOpacity={0.75}
-                          onPress={() => toggleAlumniTech(tech)}
-                          style={[styles.chip, active && styles.chipActive]}
-                        >
-                          <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                            {active ? `✓ ${tech}` : tech}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
+                  <MultiChipRow
+                    items={ALUMNI_TECHNOLOGY_OPTIONS}
+                    selected={selectedAlumniTechs}
+                    onToggle={(val) => toggleItem(setSelectedAlumniTechs, val)}
+                    showCheck
+                  />
                 </View>
               )}
             </View>
@@ -707,7 +664,7 @@ const AdminPostNotice = ({ navigation }) => {
         visible={showFromModal}
         onClose={() => setShowFromModal(false)}
         options={SEMESTER_OPTIONS}
-        onSelect={(val) => setSemesterFrom(val)}
+        onSelect={setSemesterFrom}
         selected={semesterFrom}
         title="From Semester"
       />
@@ -715,7 +672,7 @@ const AdminPostNotice = ({ navigation }) => {
         visible={showToModal}
         onClose={() => setShowToModal(false)}
         options={SEMESTER_OPTIONS}
-        onSelect={(val) => setSemesterTo(val)}
+        onSelect={setSemesterTo}
         selected={semesterTo}
         title="To Semester"
       />
@@ -734,7 +691,7 @@ const AdminPostNotice = ({ navigation }) => {
         visible={showGenderModal}
         onClose={() => setShowGenderModal(false)}
         options={GENDER_OPTIONS}
-        onSelect={(val) => setGenderTarget(val)}
+        onSelect={setGenderTarget}
         selected={genderTarget}
         title="Select Target Gender"
       />
@@ -742,7 +699,7 @@ const AdminPostNotice = ({ navigation }) => {
         visible={showAlumniEmpModal}
         onClose={() => setShowAlumniEmpModal(false)}
         options={ALUMNI_EMPLOYMENT_OPTIONS}
-        onSelect={(val) => setAlumniEmploymentStatus(val)}
+        onSelect={setAlumniEmploymentStatus}
         selected={alumniEmploymentStatus}
         title="Alumni Employment Status"
       />

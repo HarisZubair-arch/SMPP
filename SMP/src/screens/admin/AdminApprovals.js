@@ -31,10 +31,18 @@ const CATEGORY_COLORS = {
   Facility: { bg: '#fce4ec', text: '#880e4f' },
 };
 
-// Filter tabs ki list
+const DEPT_NAMES = {
+  BSCS: 'Computer Science',
+  CS: 'Computer Science',
+  BSSE: 'Software Engineering',
+  SE: 'Software Engineering',
+  BSAI: 'AI (Artificial Intelligence)',
+  AI: 'AI (Artificial Intelligence)',
+  ALUMNI: 'Alumni',
+};
+
 const FILTERS = ['All', 'Pending', 'Approved', 'Rejected'];
 
-// ISO date string ko readable date format mein convert karne ka helper
 const formatDate = (iso) => {
   if (!iso) return '';
   return new Date(iso).toLocaleDateString('en-US', {
@@ -44,19 +52,118 @@ const formatDate = (iso) => {
   });
 };
 
-// Student ke naam se initials nikalne ka helper (avatar ke liye)
 const getInitials = (name = '') =>
   name.split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase() || '?';
 
-// Request cards ke darmiyan vertical gap component
+function parseJsonList(val) {
+  if (!val) return [];
+  if (Array.isArray(val)) return val;
+  try {
+    const parsed = JSON.parse(val);
+    return Array.isArray(parsed) ? parsed : [String(val)];
+  } catch {
+    return String(val).trim() ? [String(val).trim()] : [];
+  }
+}
+
+const audienceOf = (item) => {
+  // 1. Check Custom Target Groups first
+  if (item.target_audience) {
+    let groups = [];
+    try {
+      groups = Array.isArray(item.target_audience)
+        ? item.target_audience
+        : JSON.parse(item.target_audience);
+    } catch {
+      groups = [];
+    }
+
+    if (groups.length > 0) {
+      const text = [];
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        const parts = [];
+
+        if (g.departments && g.departments.length > 0) parts.push(g.departments.join(', '));
+        else parts.push('All Depts');
+
+        if (g.semesters && g.semesters.length > 0) parts.push('Sem ' + g.semesters.join(', '));
+        if (g.sections && g.sections.length > 0) parts.push('Sec ' + g.sections.join(', '));
+        if (g.gender && g.gender !== 'All') parts.push(g.gender);
+        if (g.status && g.status.length > 0) parts.push(g.status.join('/'));
+        if (g.employment_status && g.employment_status.length > 0) parts.push(g.employment_status.join(', '));
+        if (g.technologies && g.technologies.length > 0) parts.push('Tech: ' + g.technologies.join(', '));
+
+        text.push('Group ' + (i + 1) + ': ' + parts.join(' · '));
+      }
+      return text.join(' | ');
+    }
+  }
+
+  // 2. Old filters fallback (if no custom groups)
+  const targets = parseJsonList(item.department_targets);
+  const dept =
+    item.department_mode === 'include'
+      ? `Only ${targets.map((code) => DEPT_NAMES[code] || code).join(', ')}`
+      : item.department_mode === 'exclude'
+        ? `All except ${targets.map((code) => DEPT_NAMES[code] || code).join(', ')}`
+        : 'All Departments';
+
+  const sem =
+    item.semester_from && item.semester_to
+      ? `Semester ${item.semester_from}–${item.semester_to}`
+      : 'All Semesters';
+
+  let base = `${dept} · ${sem}`;
+
+  if (item.include_alumni) {
+    base += ' · Alumni';
+    if (item.alumni_employment_status && item.alumni_employment_status !== 'All') {
+      base += ` (${item.alumni_employment_status})`;
+    }
+  }
+
+  if (item.exclude_current_student) {
+    base += ' · Excluded Current Student';
+  }
+
+  return base;
+};
+
 const RequestSeparator = () => <View style={styles.listSeparator} />;
 
-// AdminApprovals: Admin ko student notice requests review, search, filter, approve ya rejection reason ke saath reject karne ki screen
+const CategoryTag = ({ category }) => {
+  const cat = CATEGORY_COLORS[category] || { bg: COLORS.lightGreen, text: COLORS.accentGreen };
+  return (
+    <View style={[styles.categoryTag, { backgroundColor: cat.bg }]}>
+      <Text style={[styles.categoryTagText, { color: cat.text }]}>{category}</Text>
+    </View>
+  );
+};
+
+const ReasonBox = ({ reason, isModal = false }) => {
+  if (!reason) return null;
+  if (isModal) {
+    return (
+      <View style={styles.modalReasonBox}>
+        <Text style={styles.modalReasonLabel}>Rejection Reason</Text>
+        <Text style={styles.modalReasonText}>{reason}</Text>
+      </View>
+    );
+  }
+  return (
+    <View style={styles.cardReasonBox}>
+      <Text style={styles.cardReasonLabel}>Rejection Reason: </Text>
+      <Text style={styles.cardReasonText} numberOfLines={2}>
+        {reason}
+      </Text>
+    </View>
+  );
+};
+
 const AdminApprovals = ({ navigation }) => {
-  // Safe area insets le rahe hain
   const insets = useSafeAreaInsets();
 
-  // Requests list, search, filter, selection aur loading states
   const [requests, setRequests] = useState([]);
   const [search, setSearch] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
@@ -64,13 +171,11 @@ const AdminApprovals = ({ navigation }) => {
   const [loading, setLoading] = useState(true);
   const [actioning, setActioning] = useState(false);
 
-  // Rejection reason pop-up modal ki states
   const [rejectModalVisible, setRejectModalVisible] = useState(false);
   const [requestToReject, setRequestToReject] = useState(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [reasonError, setReasonError] = useState('');
 
-  // Selected status filter ke mutabik notice requests backend se load karta hai
   const loadRequests = useCallback(async () => {
     setLoading(true);
     try {
@@ -84,12 +189,10 @@ const AdminApprovals = ({ navigation }) => {
     }
   }, [activeFilter]);
 
-  // Filter change hone par requests reload karta hai
   useEffect(() => {
     loadRequests();
   }, [loadRequests]);
 
-  // Search query ke mutabik student name ya request title se filter kar rahe hain
   const filtered = requests.filter((r) => {
     const s = search.toLowerCase();
     return (
@@ -98,10 +201,8 @@ const AdminApprovals = ({ navigation }) => {
     );
   });
 
-  // Pending requests ki total count
   const pendingCount = requests.filter((r) => r.status === 'pending').length;
 
-  // Rejection reason modal open karne ka helper
   const openRejectModal = (requestItem) => {
     setRequestToReject(requestItem);
     setRejectionReason('');
@@ -109,7 +210,6 @@ const AdminApprovals = ({ navigation }) => {
     setRejectModalVisible(true);
   };
 
-  // Rejection reason modal close karne ka helper
   const closeRejectModal = () => {
     if (actioning) return;
     setRejectModalVisible(false);
@@ -118,20 +218,17 @@ const AdminApprovals = ({ navigation }) => {
     setReasonError('');
   };
 
-  // Request ko approve ya reject (with rejection_reason) karne ka API handler
   const updateStatus = async (id, status, reason = null) => {
     setActioning(true);
     try {
       await noticeRequestApi.updateRequestStatus(id, status, reason);
 
-      // Modals aur form states reset kar rahe hain
       setRejectModalVisible(false);
       setRequestToReject(null);
       setRejectionReason('');
       setReasonError('');
       setSelectedRequest(null);
 
-      // Fresh list load kar rahe hain
       loadRequests();
 
       Alert.alert(
@@ -148,7 +245,6 @@ const AdminApprovals = ({ navigation }) => {
     }
   };
 
-  // Approve karne se pehle confirmation alert dikhata hai
   const handleApprove = (id) => {
     Alert.alert('Approve Request', 'This will publish it to the Notice Board. Continue?', [
       { text: 'Cancel', style: 'cancel' },
@@ -156,7 +252,6 @@ const AdminApprovals = ({ navigation }) => {
     ]);
   };
 
-  // Rejection reason validate karke reject request submit karta hai
   const handleSubmitRejection = () => {
     const trimmedReason = rejectionReason.trim();
     if (!trimmedReason) {
@@ -167,10 +262,8 @@ const AdminApprovals = ({ navigation }) => {
     updateStatus(requestToReject.id, 'rejected', trimmedReason);
   };
 
-  // Har request ka clean card render karta hai
   const renderItem = ({ item }) => {
     const status = STATUS_CONFIG[item.status] || STATUS_CONFIG.pending;
-    const cat = CATEGORY_COLORS[item.category] || { bg: COLORS.lightGreen, text: COLORS.accentGreen };
 
     return (
       <TouchableOpacity
@@ -178,7 +271,6 @@ const AdminApprovals = ({ navigation }) => {
         style={styles.card}
         onPress={() => setSelectedRequest(item)}
       >
-        {/* Card top row: student avatar, naam, program aur status pill */}
         <View style={styles.cardTop}>
           <View style={styles.initials}>
             <Text style={styles.initialsText}>{getInitials(item.student_name)}</Text>
@@ -199,7 +291,6 @@ const AdminApprovals = ({ navigation }) => {
           </View>
         </View>
 
-        {/* Optional request image thumbnail */}
         {item.image_url ? (
           <Image
             source={{ uri: getNoticeImageUrl(item.image_url) }}
@@ -208,33 +299,21 @@ const AdminApprovals = ({ navigation }) => {
           />
         ) : null}
 
-        {/* Request subject / title */}
         <Text style={styles.requestSubject}>{item.title}</Text>
 
-        {/* Category badge aur submitted date */}
         <View style={styles.cardMeta}>
-          <View style={[styles.categoryTag, { backgroundColor: cat.bg }]}>
-            <Text style={[styles.categoryTagText, { color: cat.text }]}>{item.category}</Text>
-          </View>
+          <CategoryTag category={item.category} />
           <Text style={styles.submittedDate}>📅 {formatDate(item.created_at)}</Text>
         </View>
 
-        {/* Description ka short preview */}
+        <Text style={styles.audienceText}>👥 {audienceOf(item)}</Text>
+
         <Text style={styles.previewText} numberOfLines={2}>
           {item.description}
         </Text>
 
-        {/* Rejected request ka rejection reason preview */}
-        {item.status === 'rejected' && item.rejection_reason ? (
-          <View style={styles.cardReasonBox}>
-            <Text style={styles.cardReasonLabel}>Rejection Reason: </Text>
-            <Text style={styles.cardReasonText} numberOfLines={2}>
-              {item.rejection_reason}
-            </Text>
-          </View>
-        ) : null}
+        {item.status === 'rejected' && <ReasonBox reason={item.rejection_reason} />}
 
-        {/* Pending requests ke liye Approve aur Reject buttons */}
         {item.status === 'pending' && (
           <View style={styles.actionRow}>
             <TouchableOpacity
@@ -262,10 +341,8 @@ const AdminApprovals = ({ navigation }) => {
 
   return (
     <View style={styles.container}>
-      {/* Top Green Header aur Search Bar */}
       <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
         <View style={styles.headerRow}>
-          {/* Pichli screen par wapas jane ka back button */}
           <TouchableOpacity
             activeOpacity={0.75}
             style={styles.backBtn}
@@ -274,7 +351,6 @@ const AdminApprovals = ({ navigation }) => {
             <Text style={styles.backArrow}>←</Text>
           </TouchableOpacity>
 
-          {/* Screen title aur pending count badge */}
           <View style={styles.headerCenter}>
             <Text style={styles.headerTitle}>Approvals</Text>
             {pendingCount > 0 && (
@@ -287,7 +363,6 @@ const AdminApprovals = ({ navigation }) => {
           <View style={styles.headerSpacer} />
         </View>
 
-        {/* Search input by student name ya subject */}
         <View style={styles.searchBar}>
           <Text style={styles.searchIcon}>🔍</Text>
           <TextInput
@@ -305,7 +380,6 @@ const AdminApprovals = ({ navigation }) => {
         </View>
       </View>
 
-      {/* Horizontal Status Filter Chips (All, Pending, Approved, Rejected) */}
       <View style={styles.filtersWrapper}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
           {FILTERS.map((f) => {
@@ -334,12 +408,10 @@ const AdminApprovals = ({ navigation }) => {
         </ScrollView>
       </View>
 
-      {/* Filtered requests count label */}
       <Text style={styles.resultCount}>
         {loading ? 'Loading…' : `${filtered.length} request${filtered.length !== 1 ? 's' : ''}`}
       </Text>
 
-      {/* Requests FlatList */}
       <FlatList
         data={filtered}
         keyExtractor={(item) => String(item.id)}
@@ -378,10 +450,8 @@ const AdminApprovals = ({ navigation }) => {
           >
             {selectedRequest && (
               <>
-                {/* Modal top handle */}
                 <View style={styles.modalHandle} />
 
-                {/* Student details row */}
                 <View style={styles.modalStudentRow}>
                   <View style={styles.modalInitials}>
                     <Text style={styles.modalInitialsText}>
@@ -396,7 +466,6 @@ const AdminApprovals = ({ navigation }) => {
 
                 <View style={styles.modalDivider} />
 
-                {/* Request subject aur optional event/deadline date */}
                 <Text style={styles.modalSubject}>{selectedRequest.title}</Text>
                 {selectedRequest.notice_date ? (
                   <Text style={styles.modalEventDate}>
@@ -404,7 +473,6 @@ const AdminApprovals = ({ navigation }) => {
                   </Text>
                 ) : null}
 
-                {/* Optional attached image */}
                 {selectedRequest.image_url ? (
                   <Image
                     source={{ uri: getNoticeImageUrl(selectedRequest.image_url) }}
@@ -413,48 +481,22 @@ const AdminApprovals = ({ navigation }) => {
                   />
                 ) : null}
 
-                {/* Category badge aur created date */}
                 <View style={styles.modalMeta}>
-                  <View
-                    style={[
-                      styles.categoryTag,
-                      {
-                        backgroundColor:
-                          (CATEGORY_COLORS[selectedRequest.category] || {}).bg || COLORS.lightGreen,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.categoryTagText,
-                        {
-                          color:
-                            (CATEGORY_COLORS[selectedRequest.category] || {}).text ||
-                            COLORS.accentGreen,
-                        },
-                      ]}
-                    >
-                      {selectedRequest.category}
-                    </Text>
-                  </View>
+                  <CategoryTag category={selectedRequest.category} />
                   <Text style={styles.modalDate}>📅 {formatDate(selectedRequest.created_at)}</Text>
                 </View>
 
-                {/* Full request description */}
+                <Text style={styles.modalAudience}>👥 Target: {audienceOf(selectedRequest)}</Text>
+
                 <Text style={styles.modalSectionLabel}>Description</Text>
                 <ScrollView style={styles.modalDescScroll} showsVerticalScrollIndicator={false}>
                   <Text style={styles.modalDescription}>{selectedRequest.description}</Text>
                 </ScrollView>
 
-                {/* Rejected request ki rejection reason */}
-                {selectedRequest.status === 'rejected' && selectedRequest.rejection_reason ? (
-                  <View style={styles.modalReasonBox}>
-                    <Text style={styles.modalReasonLabel}>Rejection Reason</Text>
-                    <Text style={styles.modalReasonText}>{selectedRequest.rejection_reason}</Text>
-                  </View>
-                ) : null}
+                {selectedRequest.status === 'rejected' && (
+                  <ReasonBox reason={selectedRequest.rejection_reason} isModal />
+                )}
 
-                {/* Pending request ke action buttons ya Close button */}
                 {selectedRequest.status === 'pending' ? (
                   <View style={styles.modalActions}>
                     <TouchableOpacity
@@ -511,11 +553,9 @@ const AdminApprovals = ({ navigation }) => {
             style={styles.rejectPopupCard}
             onPress={() => {}}
           >
-            {/* Modal title */}
             <Text style={styles.rejectPopupHeader}>Rejection Reason</Text>
             <View style={styles.modalDivider} />
 
-            {/* Rejection reason text input */}
             <TextInput
               style={[styles.rejectInput, reasonError ? styles.rejectInputError : null]}
               placeholder="Write reason for rejecting this request..."
@@ -531,7 +571,6 @@ const AdminApprovals = ({ navigation }) => {
             />
             {reasonError ? <Text style={styles.rejectErrorText}>{reasonError}</Text> : null}
 
-            {/* Cancel aur Submit buttons */}
             <View style={styles.rejectPopupActions}>
               <TouchableOpacity
                 activeOpacity={0.75}
@@ -561,661 +600,104 @@ const AdminApprovals = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
-  // Full screen background
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  // Top green header block
-  header: {
-    backgroundColor: COLORS.primaryGreen,
-    paddingHorizontal: 18,
-    paddingBottom: 16,
-  },
-  // Header top row alignment
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  // Back button touch area
-  backBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  // Back arrow icon
-  backArrow: {
-    fontSize: 22,
-    color: COLORS.white,
-    fontWeight: '600',
-  },
-  // Center title aur pending counter wrapper
-  headerCenter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  // Header screen title
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.white,
-  },
-  // Pending count badge in header
-  pendingBadge: {
-    backgroundColor: '#e65100',
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-  },
-  // Pending badge text
-  pendingBadgeText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.white,
-  },
-  // Right balance spacer
-  headerSpacer: {
-    width: 34,
-  },
-  // Search input container
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.white,
-    borderRadius: 13,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    gap: 8,
-  },
-  // Search icon size
-  searchIcon: {
-    fontSize: 15,
-  },
-  // Search text input
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: COLORS.textPrimary,
-    paddingVertical: 0,
-  },
-  // Clear search icon button
-  clearBtn: {
-    fontSize: 14,
-    color: COLORS.textSubtitle,
-    paddingHorizontal: 4,
-    fontWeight: '700',
-  },
-  // Filter chips strip wrapper
-  filtersWrapper: {
-    backgroundColor: COLORS.white,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.cardFill,
-  },
-  // Horizontal chips scroll padding
-  filters: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    gap: 8,
-  },
-  // Default status chip
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 50,
-    backgroundColor: COLORS.cardFill,
-    gap: 6,
-  },
-  // Active status chip highlight
-  chipActive: {
-    backgroundColor: COLORS.primaryGreen,
-  },
-  // Chip label text
-  chipText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.textSubtitle,
-  },
-  // Active chip label text
-  chipTextActive: {
-    color: COLORS.white,
-  },
-  // Count pill inside filter chip
-  chipBadge: {
-    backgroundColor: '#e65100',
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  // Active chip count pill tint
-  chipBadgeActive: {
-    backgroundColor: 'rgba(255,255,255,0.28)',
-  },
-  // Chip count label
-  chipBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: COLORS.white,
-  },
-  // Active chip count label
-  chipBadgeTextActive: {
-    color: COLORS.white,
-  },
-  // Total filtered count label
-  resultCount: {
-    paddingHorizontal: 18,
-    paddingTop: 12,
-    paddingBottom: 4,
-    fontSize: 11,
-    color: COLORS.textSubtitle,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  // FlatList content padding
-  listContent: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-  },
-  // Gap between request cards
-  listSeparator: {
-    height: 12,
-  },
-  // Request card container
-  card: {
-    backgroundColor: COLORS.white,
-    borderRadius: 16,
-    padding: 16,
-    elevation: 2,
-  },
-  // Card top student aur status row
-  cardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-    gap: 10,
-  },
-  // Student initials avatar circle
-  initials: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: COLORS.lightGreen,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  // Avatar initials text
-  initialsText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.accentGreen,
-  },
-  // Student name aur program column
-  studentInfo: {
-    flex: 1,
-  },
-  // Student name text
-  studentName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  // Student program meta text
-  studentMeta: {
-    fontSize: 12,
-    color: COLORS.textSubtitle,
-    marginTop: 1,
-  },
-  // Status pill container
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 20,
-    gap: 3,
-  },
-  // Status dot indicator
-  statusDot: {
-    fontSize: 8,
-  },
-  // Status label text
-  statusText: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.3,
-  },
-  // Request attached thumbnail image
-  cardImage: {
-    width: '100%',
-    height: 140,
-    borderRadius: 12,
-    marginTop: 2,
-    marginBottom: 10,
-    backgroundColor: COLORS.cardFill,
-  },
-  // Request title text
-  requestSubject: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-    marginBottom: 7,
-  },
-  // Category badge aur date row
-  cardMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 8,
-  },
-  // Category pill badge
-  categoryTag: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 20,
-  },
-  // Category pill text
-  categoryTagText: {
-    fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.3,
-  },
-  // Submitted date text
-  submittedDate: {
-    fontSize: 12,
-    color: COLORS.textSubtitle,
-  },
-  // Description preview text
-  previewText: {
-    fontSize: 13,
-    color: COLORS.textSubtitle,
-    lineHeight: 19,
-    marginBottom: 10,
-  },
-  // Rejected card reason box
-  cardReasonBox: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    backgroundColor: '#fff5f5',
-    borderLeftWidth: 3,
-    borderLeftColor: COLORS.errorRed,
-    borderRadius: 10,
-    padding: 10,
-    marginBottom: 10,
-  },
-  // Card reason bold label
-  cardReasonLabel: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.errorRed,
-  },
-  // Card reason text
-  cardReasonText: {
-    flex: 1,
-    fontSize: 12,
-    color: COLORS.textPrimary,
-    fontWeight: '500',
-  },
-  // Detail modal rejection reason box
-  modalReasonBox: {
-    backgroundColor: '#fff5f5',
-    borderLeftWidth: 3,
-    borderLeftColor: COLORS.errorRed,
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 14,
-  },
-  // Modal reason label
-  modalReasonLabel: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.errorRed,
-    textTransform: 'uppercase',
-    marginBottom: 4,
-  },
-  // Modal reason text
-  modalReasonText: {
-    fontSize: 13,
-    color: COLORS.textPrimary,
-    lineHeight: 19,
-  },
-  // Approve aur Reject buttons row
-  actionRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 2,
-  },
-  // Approve button styling
-  approveBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#e8f5e9',
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: COLORS.successGreen,
-  },
-  // Approve icon text
-  approveBtnIcon: {
-    fontSize: 13,
-    color: COLORS.successGreen,
-    fontWeight: '800',
-  },
-  // Approve button label
-  approveBtnText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.successGreen,
-    letterSpacing: 0.3,
-  },
-  // Reject button styling
-  rejectBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#fff0f0',
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: COLORS.errorRed,
-  },
-  // Reject icon text
-  rejectBtnIcon: {
-    fontSize: 13,
-    color: COLORS.errorRed,
-    fontWeight: '800',
-  },
-  // Reject button label
-  rejectBtnText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.errorRed,
-    letterSpacing: 0.3,
-  },
-  // Empty list container
-  emptyBox: {
-    alignItems: 'center',
-    paddingVertical: 56,
-  },
-  // Empty state emoji
-  emptyEmoji: {
-    fontSize: 38,
-    marginBottom: 10,
-  },
-  // Empty state text
-  emptyText: {
-    fontSize: 14,
-    color: COLORS.textSubtitle,
-    fontWeight: '600',
-  },
-  // Detail modal dark backdrop
-  modalOverlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.45)',
-  },
-  // Bottom sheet detail modal card
-  modalCard: {
-    backgroundColor: COLORS.white,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 22,
-    paddingTop: 14,
-    maxHeight: '88%',
-  },
-  // Modal drag handle
-  modalHandle: {
-    width: 38,
-    height: 4,
-    backgroundColor: COLORS.cardFill,
-    borderRadius: 2,
-    alignSelf: 'center',
-    marginBottom: 16,
-  },
-  // Modal student row
-  modalStudentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 10,
-  },
-  // Large avatar in detail modal
-  modalInitials: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: COLORS.lightGreen,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  // Large initials text
-  modalInitialsText: {
-    fontSize: 17,
-    fontWeight: '900',
-    color: COLORS.accentGreen,
-  },
-  // Modal student info column
-  modalStudentInfo: {
-    flex: 1,
-  },
-  // Modal student name
-  modalStudentName: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  // Modal student meta
-  modalStudentMeta: {
-    fontSize: 12,
-    color: COLORS.textSubtitle,
-    marginTop: 2,
-  },
-  // Subtle divider line
-  modalDivider: {
-    height: 1,
-    backgroundColor: COLORS.cardFill,
-    marginVertical: 12,
-  },
-  // Modal request title
-  modalSubject: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-    marginBottom: 6,
-  },
-  // Modal event date text
-  modalEventDate: {
-    fontSize: 12,
-    color: COLORS.textSubtitle,
-    fontWeight: '600',
-    marginBottom: 8,
-  },
-  // Modal full image preview
-  modalImage: {
-    width: '100%',
-    height: 200,
-    borderRadius: 12,
-    marginVertical: 10,
-    backgroundColor: COLORS.cardFill,
-  },
-  // Modal category aur created date row
-  modalMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 14,
-  },
-  // Modal created date text
-  modalDate: {
-    fontSize: 12,
-    color: COLORS.textSubtitle,
-  },
-  // Description section label
-  modalSectionLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textSubtitle,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 6,
-  },
-  // Scrollable description container
-  modalDescScroll: {
-    maxHeight: 150,
-    marginBottom: 12,
-  },
-  // Modal description body text
-  modalDescription: {
-    fontSize: 14,
-    color: COLORS.textPrimary,
-    lineHeight: 21,
-  },
-  // Modal action buttons row
-  modalActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 8,
-  },
-  // Modal solid approve button
-  modalApproveBtn: {
-    flex: 1,
-    backgroundColor: COLORS.successGreen,
-    borderRadius: 50,
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
-  // Modal approve button label
-  modalApproveBtnText: {
-    color: COLORS.white,
-    fontWeight: '800',
-    fontSize: 13,
-    letterSpacing: 0.4,
-  },
-  // Modal solid reject button
-  modalRejectBtn: {
-    flex: 1,
-    backgroundColor: COLORS.errorRed,
-    borderRadius: 50,
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
-  // Modal reject button label
-  modalRejectBtnText: {
-    color: COLORS.white,
-    fontWeight: '800',
-    fontSize: 13,
-    letterSpacing: 0.4,
-  },
-  // Modal close button
-  closeBtn: {
-    backgroundColor: COLORS.accentGreen,
-    borderRadius: 50,
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
-  // Close button label
-  closeBtnText: {
-    color: COLORS.white,
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  // Rejection reason pop-up backdrop
-  rejectPopupOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-  },
-  // Rejection reason pop-up card
-  rejectPopupCard: {
-    width: '100%',
-    backgroundColor: COLORS.white,
-    borderRadius: 20,
-    padding: 20,
-    elevation: 8,
-  },
-  // Rejection pop-up title
-  rejectPopupHeader: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  // Rejection reason text input
-  rejectInput: {
-    backgroundColor: COLORS.cardFill,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 14,
-    color: COLORS.textPrimary,
-    minHeight: 96,
-    marginTop: 4,
-  },
-  // Error border on rejection input
-  rejectInputError: {
-    borderWidth: 1.5,
-    borderColor: COLORS.errorRed,
-  },
-  // Rejection validation error text
-  rejectErrorText: {
-    fontSize: 12,
-    color: COLORS.errorRed,
-    fontWeight: '600',
-    marginTop: 6,
-  },
-  // Pop-up Cancel aur Submit buttons row
-  rejectPopupActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 14,
-  },
-  // Pop-up Cancel button
-  rejectCancelBtn: {
-    flex: 1,
-    backgroundColor: COLORS.cardFill,
-    borderRadius: 50,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  // Pop-up Cancel button text
-  rejectCancelBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.textSubtitle,
-  },
-  // Pop-up Submit button
-  rejectSubmitBtn: {
-    flex: 1,
-    backgroundColor: COLORS.primaryGreen,
-    borderRadius: 50,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  // Pop-up Submit button text
-  rejectSubmitBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: COLORS.white,
-  },
+  container: { flex: 1, backgroundColor: COLORS.background },
+  header: { backgroundColor: COLORS.primaryGreen, paddingHorizontal: 18, paddingBottom: 16 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  backBtn: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  backArrow: { fontSize: 22, color: COLORS.white, fontWeight: '600' },
+  headerCenter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerTitle: { fontSize: 18, fontWeight: '800', color: COLORS.white },
+  pendingBadge: { backgroundColor: '#e65100', minWidth: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  pendingBadgeText: { fontSize: 11, fontWeight: '800', color: COLORS.white },
+  headerSpacer: { width: 34 },
+  searchBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.white, borderRadius: 13, paddingHorizontal: 12, paddingVertical: 9, gap: 8 },
+  searchIcon: { fontSize: 15 },
+  searchInput: { flex: 1, fontSize: 14, color: COLORS.textPrimary, paddingVertical: 0 },
+  clearBtn: { fontSize: 14, color: COLORS.textSubtitle, paddingHorizontal: 4, fontWeight: '700' },
+  filtersWrapper: { backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.cardFill },
+  filters: { paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
+  chip: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 50, backgroundColor: COLORS.cardFill, gap: 6 },
+  chipActive: { backgroundColor: COLORS.primaryGreen },
+  chipText: { fontSize: 13, fontWeight: '600', color: COLORS.textSubtitle },
+  chipTextActive: { color: COLORS.white },
+  chipBadge: { backgroundColor: '#e65100', minWidth: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  chipBadgeActive: { backgroundColor: 'rgba(255,255,255,0.28)' },
+  chipBadgeText: { fontSize: 10, fontWeight: '800', color: COLORS.white },
+  chipBadgeTextActive: { color: COLORS.white },
+  resultCount: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 4, fontSize: 11, color: COLORS.textSubtitle, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
+  listContent: { paddingHorizontal: 16, paddingTop: 8 },
+  listSeparator: { height: 12 },
+  card: { backgroundColor: COLORS.white, borderRadius: 16, padding: 16, elevation: 2 },
+  cardTop: { flexDirection: 'row', alignItems: 'center', marginBottom: 10, gap: 10 },
+  initials: { width: 42, height: 42, borderRadius: 21, backgroundColor: COLORS.lightGreen, alignItems: 'center', justifyContent: 'center' },
+  initialsText: { fontSize: 14, fontWeight: '800', color: COLORS.accentGreen },
+  studentInfo: { flex: 1 },
+  studentName: { fontSize: 14, fontWeight: '700', color: COLORS.textPrimary },
+  studentMeta: { fontSize: 12, color: COLORS.textSubtitle, marginTop: 1 },
+  statusBadge: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 20, gap: 3 },
+  statusDot: { fontSize: 8 },
+  statusText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.3 },
+  cardImage: { width: '100%', height: 140, borderRadius: 12, marginTop: 2, marginBottom: 10, backgroundColor: COLORS.cardFill },
+  requestSubject: { fontSize: 15, fontWeight: '700', color: COLORS.textPrimary, marginBottom: 7 },
+  cardMeta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  audienceText: { fontSize: 12, color: COLORS.textSubtitle, marginBottom: 8, lineHeight: 17 },
+  categoryTag: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20 },
+  categoryTagText: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.3 },
+  submittedDate: { fontSize: 12, color: COLORS.textSubtitle },
+  previewText: { fontSize: 13, color: COLORS.textSubtitle, lineHeight: 19, marginBottom: 10 },
+  cardReasonBox: { flexDirection: 'row', flexWrap: 'wrap', backgroundColor: '#fff5f5', borderLeftWidth: 3, borderLeftColor: COLORS.errorRed, borderRadius: 10, padding: 10, marginBottom: 10 },
+  cardReasonLabel: { fontSize: 12, fontWeight: '800', color: COLORS.errorRed },
+  cardReasonText: { flex: 1, fontSize: 12, color: COLORS.textPrimary, fontWeight: '500' },
+  modalReasonBox: { backgroundColor: '#fff5f5', borderLeftWidth: 3, borderLeftColor: COLORS.errorRed, borderRadius: 12, padding: 12, marginBottom: 14 },
+  modalReasonLabel: { fontSize: 11, fontWeight: '800', color: COLORS.errorRed, textTransform: 'uppercase', marginBottom: 4 },
+  modalReasonText: { fontSize: 13, color: COLORS.textPrimary, lineHeight: 19 },
+  actionRow: { flexDirection: 'row', gap: 10, marginTop: 2 },
+  approveBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#e8f5e9', paddingVertical: 10, borderRadius: 12, borderWidth: 1.5, borderColor: COLORS.successGreen },
+  approveBtnIcon: { fontSize: 13, color: COLORS.successGreen, fontWeight: '800' },
+  approveBtnText: { fontSize: 12, fontWeight: '800', color: COLORS.successGreen, letterSpacing: 0.3 },
+  rejectBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#fff0f0', paddingVertical: 10, borderRadius: 12, borderWidth: 1.5, borderColor: COLORS.errorRed },
+  rejectBtnIcon: { fontSize: 13, color: COLORS.errorRed, fontWeight: '800' },
+  rejectBtnText: { fontSize: 12, fontWeight: '800', color: COLORS.errorRed, letterSpacing: 0.3 },
+  emptyBox: { alignItems: 'center', paddingVertical: 56 },
+  emptyEmoji: { fontSize: 38, marginBottom: 10 },
+  emptyText: { fontSize: 14, color: COLORS.textSubtitle, fontWeight: '600' },
+  modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
+  modalCard: { backgroundColor: COLORS.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 22, paddingTop: 14, maxHeight: '88%' },
+  modalHandle: { width: 38, height: 4, backgroundColor: COLORS.cardFill, borderRadius: 2, alignSelf: 'center', marginBottom: 16 },
+  modalStudentRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 10 },
+  modalInitials: { width: 48, height: 48, borderRadius: 24, backgroundColor: COLORS.lightGreen, alignItems: 'center', justifyContent: 'center' },
+  modalInitialsText: { fontSize: 17, fontWeight: '900', color: COLORS.accentGreen },
+  modalStudentInfo: { flex: 1 },
+  modalStudentName: { fontSize: 16, fontWeight: '800', color: COLORS.textPrimary },
+  modalStudentMeta: { fontSize: 12, color: COLORS.textSubtitle, marginTop: 2 },
+  modalDivider: { height: 1, backgroundColor: COLORS.cardFill, marginVertical: 12 },
+  modalSubject: { fontSize: 17, fontWeight: '800', color: COLORS.textPrimary, marginBottom: 6 },
+  modalEventDate: { fontSize: 12, color: COLORS.textSubtitle, fontWeight: '600', marginBottom: 8 },
+  modalImage: { width: '100%', height: 200, borderRadius: 12, marginVertical: 10, backgroundColor: COLORS.cardFill },
+  modalMeta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  modalAudience: { fontSize: 12, color: COLORS.textSubtitle, marginBottom: 12, lineHeight: 18 },
+  modalDate: { fontSize: 12, color: COLORS.textSubtitle },
+  modalSectionLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textSubtitle, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
+  modalDescScroll: { maxHeight: 150, marginBottom: 12 },
+  modalDescription: { fontSize: 14, color: COLORS.textPrimary, lineHeight: 21 },
+  modalActions: { flexDirection: 'row', gap: 10, marginBottom: 8 },
+  modalApproveBtn: { flex: 1, backgroundColor: COLORS.successGreen, borderRadius: 50, paddingVertical: 13, alignItems: 'center' },
+  modalApproveBtnText: { color: COLORS.white, fontWeight: '800', fontSize: 13, letterSpacing: 0.4 },
+  modalRejectBtn: { flex: 1, backgroundColor: COLORS.errorRed, borderRadius: 50, paddingVertical: 13, alignItems: 'center' },
+  modalRejectBtnText: { color: COLORS.white, fontWeight: '800', fontSize: 13, letterSpacing: 0.4 },
+  closeBtn: { backgroundColor: COLORS.accentGreen, borderRadius: 50, paddingVertical: 13, alignItems: 'center' },
+  closeBtnText: { color: COLORS.white, fontWeight: '700', fontSize: 14 },
+  rejectPopupOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20 },
+  rejectPopupCard: { width: '100%', backgroundColor: COLORS.white, borderRadius: 20, padding: 20, elevation: 8 },
+  rejectPopupHeader: { fontSize: 17, fontWeight: '800', color: COLORS.textPrimary },
+  rejectInput: { backgroundColor: COLORS.cardFill, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, color: COLORS.textPrimary, minHeight: 96, marginTop: 4 },
+  rejectInputError: { borderWidth: 1.5, borderColor: COLORS.errorRed },
+  rejectErrorText: { fontSize: 12, color: COLORS.errorRed, fontWeight: '600', marginTop: 6 },
+  rejectPopupActions: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  rejectCancelBtn: { flex: 1, backgroundColor: COLORS.cardFill, borderRadius: 50, paddingVertical: 12, alignItems: 'center' },
+  rejectCancelBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.textSubtitle },
+  rejectSubmitBtn: { flex: 1, backgroundColor: COLORS.primaryGreen, borderRadius: 50, paddingVertical: 12, alignItems: 'center' },
+  rejectSubmitBtnText: { fontSize: 13, fontWeight: '800', color: COLORS.white },
 });
 
 export default AdminApprovals;

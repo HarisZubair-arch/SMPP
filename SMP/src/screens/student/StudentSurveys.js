@@ -81,7 +81,7 @@ const StudentSurveys = ({ navigation }) => {
   const loadSurveys = useCallback(async () => {
     setError('');
     try {
-      const payload = {
+      const data = await surveyApi.getSurveys({
         department: targetDepartment,
         semester,
         section,
@@ -89,11 +89,7 @@ const StudentSurveys = ({ navigation }) => {
         status,
         employment_status: employmentStatus,
         technology_track: technologyTrack,
-      };
-      console.log('STUDENT OBJECT:', student);
-      console.log('SURVEY FILTER SENT:', payload);
-
-      const data = await surveyApi.getSurveys(payload);
+      });
       const list = Array.isArray(data) ? data : [];
       setSurveys(list);
       await loadClosedResults(list);
@@ -104,7 +100,6 @@ const StudentSurveys = ({ navigation }) => {
       setRefreshing(false);
     }
   }, [
-    student,
     targetDepartment,
     semester,
     section,

@@ -1,31 +1,17 @@
 const { getPool, sql } = require('../config/db');
 
-// Boolean / 0 / 1 / '1' ko SQL BIT (0 ya 1) mein badalne ka helper
+// ---------- HELPERS ----------
+
 function toBitFlag(val) {
     return val === true || val === 1 || val === '1' ? 1 : 0;
 }
 
-// Semester string (e.g. "BSCS-7B" ya "7th") se number nikalne ka helper
 function parseSemesterNum(semVal) {
     if (!semVal) return null;
     const match = String(semVal).match(/\d+/);
     return match ? parseInt(match[0], 10) : null;
 }
 
-// Check karta hai ke current student ka semester notice ki from-to range mein aata hai ya nahi
-function semesterInRange(studentSemester, from, to) {
-    if (!from && !to) return true;
-
-    const studentNum = parseSemesterNum(studentSemester);
-    const fromNum = parseSemesterNum(from);
-    const toNum = parseSemesterNum(to || '8');
-
-    if (studentNum === null || fromNum === null) return true;
-
-    return studentNum >= fromNum && studentNum <= (toNum || 8);
-}
-
-// JSON array ya array field ko safely array mein badalne ka helper
 function parseArrayField(val) {
     if (!val) return [];
     if (Array.isArray(val)) return val;
@@ -37,163 +23,112 @@ function parseArrayField(val) {
     }
 }
 
-function targetsOf(notice) {
-    return parseArrayField(notice.department_targets);
-}
-
-function courseTargetsOf(notice) {
-    return parseArrayField(notice.course_targets)
-        .map((id) => Number(id))
-        .filter((id) => Number.isInteger(id) && id > 0);
-}
-
-function courseCanSeeNotice(notice, viewerCourseIdsRaw) {
-    const targetCourses = courseTargetsOf(notice);
-    if (targetCourses.length === 0) return true;
-
-    const viewerCourses = parseArrayField(viewerCourseIdsRaw)
-        .map((id) => Number(id))
-        .filter((id) => Number.isInteger(id) && id > 0);
-
-    if (viewerCourses.length === 0) return false;
-    return targetCourses.some((id) => viewerCourses.includes(id));
-}
-
-// Program aur Department codes ko normalize karne ka helper (e.g. 'BSAI' / 'AI' -> 'AI')
 function normalizeDeptCode(code) {
     if (!code) return '';
     const clean = String(code).trim().toUpperCase();
-    const map = {
-        BSAI: 'AI',
-        AI: 'AI',
-        BSCS: 'CS',
-        CS: 'CS',
-        BSSE: 'SE',
-        SE: 'SE',
-    };
+    const map = { BSAI: 'AI', AI: 'AI', BSCS: 'CS', CS: 'CS', BSSE: 'SE', SE: 'SE' };
     return map[clean] || clean;
 }
 
-// Department targeting check (all / include / exclude)
+function semesterInRange(studentSemester, from, to) {
+    if (!from && !to) return true;
+    const studentNum = parseSemesterNum(studentSemester);
+    const fromNum = parseSemesterNum(from);
+    const toNum = parseSemesterNum(to || '8');
+    if (studentNum === null || fromNum === null) return true;
+    return studentNum >= fromNum && studentNum <= (toNum || 8);
+}
+
+function courseCanSeeNotice(notice, viewerCourseIdsRaw) {
+    const targetCourses = parseArrayField(notice.course_targets)
+        .map(Number)
+        .filter((id) => Number.isInteger(id) && id > 0);
+    if (targetCourses.length === 0) return true;
+
+    const viewerCourses = parseArrayField(viewerCourseIdsRaw)
+        .map(Number)
+        .filter((id) => Number.isInteger(id) && id > 0);
+    return viewerCourses.length > 0 && targetCourses.some((id) => viewerCourses.includes(id));
+}
+
 function departmentCanSeeNotice(notice, department) {
     const mode = notice.department_mode || 'all';
-    const targets = targetsOf(notice).map(normalizeDeptCode).filter(Boolean);
-
+    const targets = parseArrayField(notice.department_targets).map(normalizeDeptCode).filter(Boolean);
     if (mode === 'all') return true;
 
     const viewerDept = normalizeDeptCode(department);
-
-    if (mode === 'include') {
-        if (!viewerDept || targets.length === 0) return false;
-        return targets.includes(viewerDept);
-    }
-
-    if (mode === 'exclude') {
-        if (targets.length === 0) return true;
-        if (!viewerDept) return false;
-        return !targets.includes(viewerDept);
-    }
-
+    if (mode === 'include') return Boolean(viewerDept) && targets.length > 0 && targets.includes(viewerDept);
+    if (mode === 'exclude') return targets.length === 0 ? true : Boolean(viewerDept) && !targets.includes(viewerDept);
     return true;
 }
 
-// Current student ke liye gender aur section filter
 function studentCanSeeNotice(notice, studentGender, studentSection) {
     if (notice.gender && notice.gender !== 'All') {
-        if (!studentGender || notice.gender.toLowerCase() !== studentGender.toLowerCase()) {
-            return false;
-        }
+        if (!studentGender || notice.gender.toLowerCase() !== studentGender.toLowerCase()) return false;
     }
     if (notice.section && notice.section.trim() !== '') {
-        if (!studentSection || !studentSection.toLowerCase().includes(notice.section.toLowerCase().trim())) {
-            return false;
-        }
+        if (!studentSection || !studentSection.toLowerCase().includes(notice.section.toLowerCase().trim())) return false;
     }
     return true;
 }
 
-// Alumni ke liye special filter: include_alumni + employment_status + multiple technologies
 function alumniCanSeeNotice(notice, department, employmentStatus, studentTechRaw) {
-    const isAlumniEnabled = Boolean(notice.include_alumni);
-    if (!isAlumniEnabled) return false;
-
-    if (!departmentCanSeeNotice(notice, department)) {
-        return false;
-    }
+    if (!Boolean(notice.include_alumni)) return false;
+    if (!departmentCanSeeNotice(notice, department)) return false;
 
     const targetEmp = notice.alumni_employment_status;
     if (targetEmp && targetEmp !== 'All' && targetEmp.trim() !== '') {
-        if (!employmentStatus || employmentStatus.toLowerCase() !== targetEmp.toLowerCase()) {
-            return false;
-        }
+        if (!employmentStatus || employmentStatus.toLowerCase() !== targetEmp.toLowerCase()) return false;
     }
 
     const noticeTechs = parseArrayField(notice.alumni_technologies);
     if (noticeTechs.length > 0) {
-        const alumniTechs = parseArrayField(studentTechRaw).map((t) => t.toLowerCase());
-        const hasMatchingTech = noticeTechs.some((t) => alumniTechs.includes(String(t).toLowerCase()));
-        if (!hasMatchingTech) {
-            return false;
-        }
+        const alumniTechs = parseArrayField(studentTechRaw).map((t) => String(t).toLowerCase());
+        if (!noticeTechs.some((t) => alumniTechs.includes(String(t).toLowerCase()))) return false;
     }
 
     return true;
 }
 
-// Simple helper: check karta hai ke student ya alumni ek group se match karta hai ya nahi
+// Checks if a student/alumni matches ONE custom target_audience group (AND rules inside a group)
 function matchesGroup(group, viewer) {
-    if (group.departments && group.departments.length > 0) {
-        const allowedDepts = group.departments.map(normalizeDeptCode);
+    if (group.departments?.length > 0) {
         const viewerDept = normalizeDeptCode(viewer.department);
-        if (!viewerDept || !allowedDepts.includes(viewerDept)) {
-            return false;
-        }
+        const allowed = group.departments.map(normalizeDeptCode);
+        if (!viewerDept || !allowed.includes(viewerDept)) return false;
     }
-    if (group.semesters && group.semesters.length > 0) {
+    if (group.semesters?.length > 0) {
         const semNum = parseSemesterNum(viewer.semester);
-        const allowedSems = group.semesters.map(parseSemesterNum);
-        if (semNum === null || !allowedSems.includes(semNum)) {
-            return false;
-        }
+        const allowed = group.semesters.map(parseSemesterNum);
+        if (semNum === null || !allowed.includes(semNum)) return false;
     }
-    if (group.sections && group.sections.length > 0) {
+    if (group.sections?.length > 0) {
         const viewerSec = String(viewer.section || '').trim().toLowerCase();
-        const foundSec = group.sections.some((s) =>
-            viewerSec.includes(String(s).trim().toLowerCase())
-        );
-        if (!viewerSec || !foundSec) {
-            return false;
-        }
+        const found = group.sections.some((s) => viewerSec.includes(String(s).trim().toLowerCase()));
+        if (!viewerSec || !found) return false;
     }
     if (group.gender && String(group.gender).toLowerCase() !== 'all') {
         const viewerGender = String(viewer.gender || '').trim().toLowerCase();
-        if (!viewerGender || viewerGender !== String(group.gender).trim().toLowerCase()) {
-            return false;
-        }
+        if (!viewerGender || viewerGender !== String(group.gender).trim().toLowerCase()) return false;
     }
-    if (group.status && group.status.length > 0) {
-        const allowedStatuses = group.status.map((s) => String(s).trim().toLowerCase());
+    if (group.status?.length > 0) {
         const viewerStatus = String(viewer.status || 'current').trim().toLowerCase();
-        if (!allowedStatuses.includes(viewerStatus)) {
-            return false;
-        }
+        const allowed = group.status.map((s) => String(s).trim().toLowerCase());
+        if (!allowed.includes(viewerStatus)) return false;
     }
-    if (group.employment_status && group.employment_status.length > 0) {
-        const allowedEmp = group.employment_status.map((e) => String(e).trim().toLowerCase());
+    if (group.employment_status?.length > 0) {
         const viewerEmp = String(viewer.employment_status || '').trim().toLowerCase();
-        if (!viewerEmp || !allowedEmp.includes(viewerEmp)) {
-            return false;
-        }
+        const allowed = group.employment_status.map((e) => String(e).trim().toLowerCase());
+        if (!viewerEmp || !allowed.includes(viewerEmp)) return false;
     }
-    if (group.technologies && group.technologies.length > 0) {
+    if (group.technologies?.length > 0) {
         const myTech = String(viewer.technology_track || '').toLowerCase();
-        const found = group.technologies.some((t) => myTech.includes(String(t).trim().toLowerCase()));
-        if (!found) {
-            return false;
-        }
+        if (!group.technologies.some((t) => myTech.includes(String(t).trim().toLowerCase()))) return false;
     }
     return true;
 }
+
+// ---------- CONTROLLER ----------
 
 const noticeController = {
     getAllNotices: async (req, res) => {
@@ -227,18 +162,18 @@ const noticeController = {
             }
 
             const result = await request.query(`
-        SELECT n.id, n.posted_by, n.title, n.category, n.description, n.image_url,
-               n.department_mode, n.department_targets, n.course_targets, n.semester_from, n.semester_to,
-               n.gender, n.section,
-               n.include_alumni, n.alumni_employment_status, n.alumni_technologies,
-               n.exclude_current_student, n.target_audience,
-               n.status, n.created_at, CONVERT(VARCHAR(10), n.notice_date, 23) AS notice_date,
-               u.name AS posted_by_name
-        FROM NOTICES n
-        JOIN USERS u ON n.posted_by = u.id
-        ${where}
-        ORDER BY n.created_at DESC
-      `);
+                SELECT n.id, n.posted_by, n.title, n.category, n.description, n.image_url,
+                       n.department_mode, n.department_targets, n.course_targets, n.semester_from, n.semester_to,
+                       n.gender, n.section,
+                       n.include_alumni, n.alumni_employment_status, n.alumni_technologies,
+                       n.exclude_current_student, n.target_audience,
+                       n.status, n.created_at, CONVERT(VARCHAR(10), n.notice_date, 23) AS notice_date,
+                       u.name AS posted_by_name
+                FROM NOTICES n
+                JOIN USERS u ON n.posted_by = u.id
+                ${where}
+                ORDER BY n.created_at DESC
+            `);
 
             const viewer = {
                 department,
@@ -251,13 +186,11 @@ const noticeController = {
             };
 
             let notices = result.recordset.filter((notice) => {
-                // Admin ko saare active notices show honge (agar student/alumni viewer nahi hai)
+                // Admin sees all active notices
                 const isStudentOrAlumni = audience === 'student' || status === 'alumni';
-                if (!isStudentOrAlumni) {
-                    return true;
-                }
+                if (!isStudentOrAlumni) return true;
 
-                // Naya simple multi-group filter (target_audience)
+                // New multi-group filter (OR across groups)
                 if (notice.target_audience) {
                     try {
                         const groups = JSON.parse(notice.target_audience);
@@ -265,36 +198,28 @@ const noticeController = {
                             return groups.some((g) => matchesGroup(g, viewer));
                         }
                     } catch {
-                        // Agar JSON parse na ho sake to purane logic par fallback karega
+                        // Fall back to old filter below if JSON is invalid
                     }
                 }
 
-                // Purana logic (alumni aur current student)
+                // Old filter fallback
                 if (status === 'alumni') {
                     return alumniCanSeeNotice(notice, department, employment_status, technology_track);
                 }
 
-                if (Boolean(notice.exclude_current_student)) {
-                    return false;
-                }
-                if (!departmentCanSeeNotice(notice, department)) {
-                    return false;
-                }
-                if (semester && !semesterInRange(semester, notice.semester_from, notice.semester_to)) {
-                    return false;
-                }
-                if (audience === 'student' && (gender || section) && !studentCanSeeNotice(notice, gender, section)) {
-                    return false;
-                }
-                if (course_ids && !courseCanSeeNotice(notice, course_ids)) {
-                    return false;
-                }
+                if (Boolean(notice.exclude_current_student)) return false;
+                if (!departmentCanSeeNotice(notice, department)) return false;
+                if (semester && !semesterInRange(semester, notice.semester_from, notice.semester_to)) return false;
+                if (audience === 'student' && (gender || section) && !studentCanSeeNotice(notice, gender, section)) return false;
+                if (course_ids && !courseCanSeeNotice(notice, course_ids)) return false;
+
                 return true;
             });
 
             if (limit && Number.isInteger(Number(limit)) && Number(limit) > 0) {
                 notices = notices.slice(0, Number(limit));
             }
+
             res.json(notices);
         } catch (err) {
             res.status(500).json({ message: 'Could not load notices.', error: err.message });
@@ -305,15 +230,21 @@ const noticeController = {
         try {
             const pool = getPool();
             const result = await pool.request().input('id', sql.Int, req.params.id).query(`
-        SELECT n.id, n.posted_by, n.title, n.category, n.description, n.image_url,
-               n.department_mode, n.department_targets, n.course_targets, n.semester_from, n.semester_to,
-               n.gender, n.section,
-               n.include_alumni, n.alumni_employment_status, n.alumni_technologies,
-               n.exclude_current_student, n.target_audience,
-               n.status, n.created_at, CONVERT(VARCHAR(10), n.notice_date, 23) AS notice_date, u.name AS posted_by_name
-        FROM NOTICES n JOIN USERS u ON n.posted_by = u.id WHERE n.id = @id
-      `);
-            if (!result.recordset.length) return res.status(404).json({ message: 'Notice not found.' });
+                SELECT n.id, n.posted_by, n.title, n.category, n.description, n.image_url,
+                       n.department_mode, n.department_targets, n.course_targets, n.semester_from, n.semester_to,
+                       n.gender, n.section,
+                       n.include_alumni, n.alumni_employment_status, n.alumni_technologies,
+                       n.exclude_current_student, n.target_audience,
+                       n.status, n.created_at, CONVERT(VARCHAR(10), n.notice_date, 23) AS notice_date,
+                       u.name AS posted_by_name
+                FROM NOTICES n
+                JOIN USERS u ON n.posted_by = u.id
+                WHERE n.id = @id
+            `);
+
+            if (!result.recordset.length) {
+                return res.status(404).json({ message: 'Notice not found.' });
+            }
             res.json(result.recordset[0]);
         } catch (err) {
             res.status(500).json({ message: 'Could not load notice.', error: err.message });
@@ -325,12 +256,9 @@ const noticeController = {
             const {
                 posted_by, title, category, description, image_url,
                 notice_date, department_mode = 'all', department_targets = [],
-                course_targets = [],
-                semester_from, semester_to, gender = 'All', section,
-                include_alumni = false,
-                alumni_employment_status = null,
-                alumni_technologies = [],
-                exclude_current_student = false,
+                course_targets = [], semester_from, semester_to, gender = 'All', section,
+                include_alumni = false, alumni_employment_status = null,
+                alumni_technologies = [], exclude_current_student = false,
                 target_audience = null,
             } = req.body;
 
@@ -339,17 +267,11 @@ const noticeController = {
             }
 
             const excludeStudentFlag = toBitFlag(exclude_current_student);
-
-            // Agar exclude_current_student check hai (1) to alumni ke ilawa department, semester, gender aur section null/clear kar do
             const finalDeptMode = excludeStudentFlag ? 'all' : (['all', 'include', 'exclude'].includes(department_mode) ? department_mode : 'all');
             const finalDeptTargets = excludeStudentFlag ? [] : (Array.isArray(department_targets) ? department_targets : []);
             const finalCourseTargets = excludeStudentFlag
                 ? []
-                : [...new Set(
-                    parseArrayField(course_targets)
-                        .map((id) => Number(id))
-                        .filter((id) => Number.isInteger(id) && id > 0)
-                )];
+                : [...new Set(parseArrayField(course_targets).map(Number).filter((id) => Number.isInteger(id) && id > 0))];
             const finalSemFrom = excludeStudentFlag ? null : (semester_from || null);
             const finalSemTo = excludeStudentFlag ? null : (semester_to || null);
             const finalGender = excludeStudentFlag ? 'All' : (gender || 'All');
@@ -357,13 +279,10 @@ const noticeController = {
 
             const alumniFlag = toBitFlag(include_alumni);
             const empStatusValue = alumniFlag && alumni_employment_status ? alumni_employment_status : null;
-            const techArray = alumniFlag ? parseArrayField(alumni_technologies) : [];
-            const techJsonValue = alumniFlag ? JSON.stringify(techArray) : null;
-
+            const techJsonValue = alumniFlag ? JSON.stringify(parseArrayField(alumni_technologies)) : null;
             const targetAudienceJson = target_audience ? JSON.stringify(target_audience) : null;
 
             const pool = getPool();
-
             await pool.request()
                 .input('posted_by', sql.Int, posted_by)
                 .input('title', sql.NVarChar(150), title)
@@ -383,9 +302,11 @@ const noticeController = {
                 .input('alumni_technologies', sql.NVarChar(sql.MAX), techJsonValue)
                 .input('exclude_current_student', sql.Bit, excludeStudentFlag)
                 .input('target_audience', sql.NVarChar(sql.MAX), targetAudienceJson)
-                .query(`INSERT INTO NOTICES
-          (posted_by, title, category, description, image_url, notice_date, department_mode, department_targets, course_targets, semester_from, semester_to, gender, section, include_alumni, alumni_employment_status, alumni_technologies, exclude_current_student, target_audience)
-          VALUES (@posted_by, @title, @category, @description, @image_url, @notice_date, @department_mode, @department_targets, @course_targets, @semester_from, @semester_to, @gender, @section, @include_alumni, @alumni_employment_status, @alumni_technologies, @exclude_current_student, @target_audience)`);
+                .query(`
+                    INSERT INTO NOTICES
+                    (posted_by, title, category, description, image_url, notice_date, department_mode, department_targets, course_targets, semester_from, semester_to, gender, section, include_alumni, alumni_employment_status, alumni_technologies, exclude_current_student, target_audience)
+                    VALUES (@posted_by, @title, @category, @description, @image_url, @notice_date, @department_mode, @department_targets, @course_targets, @semester_from, @semester_to, @gender, @section, @include_alumni, @alumni_employment_status, @alumni_technologies, @exclude_current_student, @target_audience)
+                `);
 
             res.status(201).json({ message: 'Notice posted successfully.' });
         } catch (err) {
@@ -396,7 +317,8 @@ const noticeController = {
     deleteNotice: async (req, res) => {
         try {
             const pool = getPool();
-            await pool.request().input('id', sql.Int, req.params.id)
+            await pool.request()
+                .input('id', sql.Int, req.params.id)
                 .query("UPDATE NOTICES SET status = 'archived' WHERE id = @id");
             res.json({ message: 'Notice archived successfully.' });
         } catch (err) {

@@ -14,15 +14,27 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS } from '../../theme';
 import { PillButton, LabeledInput } from '../../components';
 import NoticeImagePicker from '../../components/NoticeImagePicker';
+import DepartmentSelector from '../../components/DepartmentSelector';
 import { useAuth } from '../../context/AuthContext';
 import * as surveyApi from '../../api/surveyApi';
-import DepartmentSelector from '../../components/DepartmentSelector';
 
-// Group targeting options
+// Targeting options
 const DEPT_OPTIONS = ['CS', 'SE', 'AI'];
 const SEMESTER_OPTIONS = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
 const GENDER_OPTIONS = ['All', 'Male', 'Female'];
-const STATUS_OPTIONS = ['current', 'alumni'];
+const STATUS_OPTIONS = [
+  { label: 'Current Student', value: 'current' },
+  { label: 'Alumni', value: 'alumni' },
+];
+const EMPLOYMENT_OPTIONS = ['Any', 'Employed', 'Self-Employed', 'Higher Studies', 'Job Seeker'];
+const GROUP_EMPLOYMENT_OPTIONS = ['Employed', 'Self-Employed', 'Higher Studies', 'Job Seeker'];
+const TECH_OPTIONS = [
+  'Web Development',
+  'Mobile App Development',
+  'AI / Data Science',
+  'UI / UX Design',
+  'Full Stack Web/Mobile',
+];
 
 // Deadline quick presets (days from now; null = no deadline)
 const DEADLINE_PRESETS = [
@@ -32,18 +44,10 @@ const DEADLINE_PRESETS = [
   { label: '7 days', days: 7 },
 ];
 
-// Alumni employment options
-const EMPLOYMENT_OPTIONS = ['Any', 'Employed', 'Self-Employed', 'Higher Studies', 'Job Seeker'];
-const GROUP_EMPLOYMENT_OPTIONS = ['Employed', 'Self-Employed', 'Higher Studies', 'Job Seeker'];
-
-// Alumni technology chips
-const TECH_OPTIONS = ['React Native', 'Node.js', '.NET', 'SQL', 'Python'];
-
-// Helper to create one empty target group
+// Creates one empty custom target group
 const createEmptyGroup = () => ({
   departments: [],
   semesters: [],
-  sections: [],
   gender: 'All',
   status: [],
   employment_status: [],
@@ -51,7 +55,7 @@ const createEmptyGroup = () => ({
   sectionText: '',
 });
 
-// Small row where one item is selected
+// Single-select chip row
 const ChipRow = ({ items, value, onChange }) => (
   <View style={styles.chipRow}>
     {items.map((item) => (
@@ -64,6 +68,27 @@ const ChipRow = ({ items, value, onChange }) => (
         <Text style={[styles.chipText, value === item && styles.chipTextActive]}>{item}</Text>
       </TouchableOpacity>
     ))}
+  </View>
+);
+
+// Multi-select chip row (supports plain strings or { label, value } objects)
+const MultiChipRow = ({ items, selected, onToggle }) => (
+  <View style={styles.chipRow}>
+    {items.map((item) => {
+      const value = typeof item === 'object' ? item.value : item;
+      const label = typeof item === 'object' ? item.label : item;
+      const active = selected.includes(value);
+      return (
+        <TouchableOpacity
+          key={value}
+          activeOpacity={0.75}
+          style={[styles.chip, active && styles.chipActive]}
+          onPress={() => onToggle(value)}
+        >
+          <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
+        </TouchableOpacity>
+      );
+    })}
   </View>
 );
 
@@ -89,11 +114,11 @@ const AdminCreateSurvey = ({ navigation }) => {
   const [optionsText, setOptionsText] = useState('');
   const [imageAsset, setImageAsset] = useState(null);
 
-  // Closing deadline (ISO string ya null)
+  // Closing deadline
   const [deadlinePreset, setDeadlinePreset] = useState('No deadline');
   const [closesAtInput, setClosesAtInput] = useState('');
 
-  // Multi-group targeting (same as notice)
+  // Multi-group targeting
   const [useMultiGroups, setUseMultiGroups] = useState(false);
   const [groups, setGroups] = useState([createEmptyGroup()]);
 
@@ -113,28 +138,15 @@ const AdminCreateSurvey = ({ navigation }) => {
 
   const [loading, setLoading] = useState(false);
 
-  // Department toggle
-  const handleToggleDepartment = (value) => {
-    setSelectedDepartments((prev) =>
-      prev.includes(value) ? prev.filter((d) => d !== value) : [...prev, value]
+  const toggleItem = (setter, value) => {
+    setter((prev) =>
+      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value]
     );
   };
 
-  // Tech toggle
-  const handleToggleTech = (tech) => {
-    setSelectedTechs((prev) =>
-      prev.includes(tech) ? prev.filter((t) => t !== tech) : [...prev, tech]
-    );
-  };
-
-  // Simple group helpers
-  const addGroup = () => {
-    setGroups((prev) => [...prev, createEmptyGroup()]);
-  };
-
-  const removeGroup = (index) => {
-    setGroups((prev) => prev.filter((_, i) => i !== index));
-  };
+  // Group helpers
+  const addGroup = () => setGroups((prev) => [...prev, createEmptyGroup()]);
+  const removeGroup = (index) => setGroups((prev) => prev.filter((_, i) => i !== index));
 
   const toggleGroupItem = (index, field, value) => {
     setGroups((prev) =>
@@ -150,12 +162,10 @@ const AdminCreateSurvey = ({ navigation }) => {
   };
 
   const setGroupField = (index, field, value) => {
-    setGroups((prev) =>
-      prev.map((g, i) => (i === index ? { ...g, [field]: value } : g))
-    );
+    setGroups((prev) => prev.map((g, i) => (i === index ? { ...g, [field]: value } : g)));
   };
 
-  // Preset dabane par closesAtInput ko future date se fill karein
+  // Deadline preset handler
   const handleSelectDeadlinePreset = (preset) => {
     setDeadlinePreset(preset.label);
     if (preset.days === null) {
@@ -163,18 +173,16 @@ const AdminCreateSurvey = ({ navigation }) => {
       return;
     }
     const d = new Date(Date.now() + preset.days * 24 * 60 * 60 * 1000);
-    setClosesAtInput(d.toISOString().slice(0, 16)); // YYYY-MM-DDTHH:mm
+    setClosesAtInput(d.toISOString().slice(0, 16));
   };
 
-  // Image ko upload karke final URL nikalne ka simple helper
+  // Upload image if needed and return URL
   const resolveImageUrl = async () => {
     if (!imageAsset?.uri) return null;
-
     if (typeof surveyApi.uploadSurveyImage === 'function') {
       const uploaded = await surveyApi.uploadSurveyImage(imageAsset);
       return uploaded?.image_url || uploaded?.url || uploaded || null;
     }
-
     return imageAsset.uri;
   };
 
@@ -202,7 +210,6 @@ const AdminCreateSurvey = ({ navigation }) => {
       return;
     }
 
-    // Parse deadline if provided
     let closesAtIso = null;
     if (closesAtInput.trim()) {
       const parsed = new Date(closesAtInput.trim());
@@ -264,7 +271,6 @@ const AdminCreateSurvey = ({ navigation }) => {
 
   return (
     <View style={styles.container}>
-      {/* Top Green Header Bar */}
       <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
         <View style={styles.headerRow}>
           <TouchableOpacity
@@ -358,7 +364,6 @@ const AdminCreateSurvey = ({ navigation }) => {
           <View style={styles.card}>
             <Text style={styles.sectionHeading}>Who can see this survey?</Text>
 
-            {/* Custom Target Groups Switch */}
             <View style={styles.switchRow}>
               <View style={styles.flex}>
                 <Text style={styles.switchTitle}>Use Custom Target Groups</Text>
@@ -388,40 +393,18 @@ const AdminCreateSurvey = ({ navigation }) => {
                     </View>
 
                     <Text style={styles.miniLabel}>Departments (empty = All)</Text>
-                    <View style={styles.chipRow}>
-                      {DEPT_OPTIONS.map((dept) => {
-                        const active = group.departments.includes(dept);
-                        return (
-                          <TouchableOpacity
-                            key={dept}
-                            onPress={() => toggleGroupItem(index, 'departments', dept)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {dept}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <MultiChipRow
+                      items={DEPT_OPTIONS}
+                      selected={group.departments}
+                      onToggle={(val) => toggleGroupItem(index, 'departments', val)}
+                    />
 
                     <Text style={styles.miniLabel}>Semesters (empty = All)</Text>
-                    <View style={styles.chipRow}>
-                      {SEMESTER_OPTIONS.map((sem) => {
-                        const active = group.semesters.includes(sem);
-                        return (
-                          <TouchableOpacity
-                            key={sem}
-                            onPress={() => toggleGroupItem(index, 'semesters', sem)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {sem}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <MultiChipRow
+                      items={SEMESTER_OPTIONS}
+                      selected={group.semesters}
+                      onToggle={(val) => toggleGroupItem(index, 'semesters', val)}
+                    />
 
                     <LabeledInput
                       label="Sections (comma separated, optional)"
@@ -431,76 +414,32 @@ const AdminCreateSurvey = ({ navigation }) => {
                     />
 
                     <Text style={styles.miniLabel}>Gender</Text>
-                    <View style={styles.chipRow}>
-                      {GENDER_OPTIONS.map((gOpt) => {
-                        const active = group.gender === gOpt;
-                        return (
-                          <TouchableOpacity
-                            key={gOpt}
-                            onPress={() => setGroupField(index, 'gender', gOpt)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {gOpt}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <ChipRow
+                      items={GENDER_OPTIONS}
+                      value={group.gender}
+                      onChange={(val) => setGroupField(index, 'gender', val)}
+                    />
 
                     <Text style={styles.miniLabel}>Status (empty = Both)</Text>
-                    <View style={styles.chipRow}>
-                      {STATUS_OPTIONS.map((st) => {
-                        const active = group.status.includes(st);
-                        return (
-                          <TouchableOpacity
-                            key={st}
-                            onPress={() => toggleGroupItem(index, 'status', st)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {st === 'alumni' ? 'Alumni' : 'Current Student'}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <MultiChipRow
+                      items={STATUS_OPTIONS}
+                      selected={group.status}
+                      onToggle={(val) => toggleGroupItem(index, 'status', val)}
+                    />
 
                     <Text style={styles.miniLabel}>Employment Status (optional)</Text>
-                    <View style={styles.chipRow}>
-                      {GROUP_EMPLOYMENT_OPTIONS.map((emp) => {
-                        const active = group.employment_status.includes(emp);
-                        return (
-                          <TouchableOpacity
-                            key={emp}
-                            onPress={() => toggleGroupItem(index, 'employment_status', emp)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {emp}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <MultiChipRow
+                      items={GROUP_EMPLOYMENT_OPTIONS}
+                      selected={group.employment_status}
+                      onToggle={(val) => toggleGroupItem(index, 'employment_status', val)}
+                    />
 
                     <Text style={styles.miniLabel}>Technologies (optional)</Text>
-                    <View style={styles.chipRow}>
-                      {TECH_OPTIONS.map((tech) => {
-                        const active = group.technologies.includes(tech);
-                        return (
-                          <TouchableOpacity
-                            key={tech}
-                            onPress={() => toggleGroupItem(index, 'technologies', tech)}
-                            style={[styles.chip, active && styles.chipActive]}
-                          >
-                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                              {tech}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <MultiChipRow
+                      items={TECH_OPTIONS}
+                      selected={group.technologies}
+                      onToggle={(val) => toggleGroupItem(index, 'technologies', val)}
+                    />
                   </View>
                 ))}
 
@@ -510,7 +449,7 @@ const AdminCreateSurvey = ({ navigation }) => {
               </View>
             )}
 
-            {/* Existing Filters — visible but disabled when Custom Target Groups is ON */}
+            {/* Existing Filters — disabled when Custom Target Groups is ON */}
             <View
               style={useMultiGroups && styles.disabledBlock}
               pointerEvents={useMultiGroups ? 'none' : 'auto'}
@@ -519,7 +458,7 @@ const AdminCreateSurvey = ({ navigation }) => {
                 mode={departmentMode}
                 selected={selectedDepartments}
                 onModeChange={setDepartmentMode}
-                onToggle={handleToggleDepartment}
+                onToggle={(val) => toggleItem(setSelectedDepartments, val)}
               />
 
               <Text style={styles.fieldLabel}>Semester from</Text>
@@ -550,7 +489,7 @@ const AdminCreateSurvey = ({ navigation }) => {
                 onToggle={() => setExcludeCurrentStudent((v) => !v)}
               />
 
-              {includeAlumni && !useMultiGroups ? (
+              {includeAlumni ? (
                 <>
                   <Text style={styles.fieldLabel}>Alumni Employment Status</Text>
                   <ChipRow
@@ -560,23 +499,11 @@ const AdminCreateSurvey = ({ navigation }) => {
                   />
 
                   <Text style={styles.fieldLabel}>Alumni Technologies</Text>
-                  <View style={styles.chipRow}>
-                    {TECH_OPTIONS.map((tech) => {
-                      const active = selectedTechs.includes(tech);
-                      return (
-                        <TouchableOpacity
-                          key={tech}
-                          activeOpacity={0.75}
-                          style={[styles.chip, active && styles.chipActive]}
-                          onPress={() => handleToggleTech(tech)}
-                        >
-                          <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                            {tech}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
+                  <MultiChipRow
+                    items={TECH_OPTIONS}
+                    selected={selectedTechs}
+                    onToggle={(val) => toggleItem(setSelectedTechs, val)}
+                  />
                 </>
               ) : null}
             </View>

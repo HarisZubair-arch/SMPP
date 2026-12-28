@@ -59,6 +59,25 @@ const getInitials = (name = '') =>
 
 const NoticeSeparator = () => <View style={styles.listSeparator} />;
 
+const NoticeBadges = ({ notice }) => {
+  const cat = CATEGORY_COLORS[notice.category] || {
+    bg: COLORS.lightGreen,
+    text: COLORS.accentGreen,
+  };
+  return (
+    <View style={styles.badgeGroup}>
+      <View style={[styles.tag, { backgroundColor: cat.bg }]}>
+        <Text style={[styles.tagText, { color: cat.text }]}>{notice.category}</Text>
+      </View>
+      {notice.include_alumni ? (
+        <View style={styles.alumniBadge}>
+          <Text style={styles.alumniBadgeText}>ALUMNI</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+};
+
 const StudentNoticeBoard = ({ navigation, route }) => {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
@@ -76,10 +95,7 @@ const StudentNoticeBoard = ({ navigation, route }) => {
 
   const courseIdsKey = useMemo(() => {
     const list = Array.isArray(student?.courses) ? student.courses : [];
-    return list
-      .map((c) => c?.id)
-      .filter(Boolean)
-      .join(',');
+    return list.map((c) => c?.id).filter(Boolean).join(',');
   }, [student?.courses]);
 
   const [search, setSearch] = useState('');
@@ -99,14 +115,10 @@ const StudentNoticeBoard = ({ navigation, route }) => {
     setLoading(true);
     setError('');
     try {
-      const baseParams = {
+      const data = await noticeApi.getAllNotices({
         category: activeFilter !== 'All' ? activeFilter : undefined,
         search: search || undefined,
         department: targetDepartment,
-      };
-
-      const queryParams = {
-        ...baseParams,
         status: student?.status || 'current',
         semester,
         gender,
@@ -115,9 +127,7 @@ const StudentNoticeBoard = ({ navigation, route }) => {
         technology_track: technologyTrack,
         course_ids: isAlumni ? undefined : (courseIdsKey || undefined),
         audience: isAlumni ? undefined : 'student',
-      };
-
-      const data = await noticeApi.getAllNotices(queryParams);
+      });
       setNotices(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err.message || 'Could not load notices.');
@@ -237,48 +247,36 @@ const StudentNoticeBoard = ({ navigation, route }) => {
 
   const canSubmitComment = (commentText.trim().length > 0 || !!commentImage) && !postingComment;
 
-  const renderItem = ({ item }) => {
-    const cat = CATEGORY_COLORS[item.category] || { bg: COLORS.lightGreen, text: COLORS.accentGreen };
-    return (
-      <TouchableOpacity
-        activeOpacity={0.8}
-        style={styles.card}
-        onPress={() => setSelectedNotice(item)}
-      >
-        <View style={styles.cardTop}>
-          <View style={styles.badgeGroup}>
-            <View style={[styles.tag, { backgroundColor: cat.bg }]}>
-              <Text style={[styles.tagText, { color: cat.text }]}>{item.category}</Text>
-            </View>
-            {item.include_alumni ? (
-              <View style={styles.alumniBadge}>
-                <Text style={styles.alumniBadgeText}>ALUMNI</Text>
-              </View>
-            ) : null}
-          </View>
-          <Text style={styles.date}>{formatDate(item.created_at)}</Text>
-        </View>
+  const renderItem = ({ item }) => (
+    <TouchableOpacity
+      activeOpacity={0.8}
+      style={styles.card}
+      onPress={() => setSelectedNotice(item)}
+    >
+      <View style={styles.cardTop}>
+        <NoticeBadges notice={item} />
+        <Text style={styles.date}>{formatDate(item.created_at)}</Text>
+      </View>
 
-        {item.image_url ? (
-          <Image
-            source={{ uri: getNoticeImageUrl(item.image_url) }}
-            style={styles.cardImage}
-            resizeMode="cover"
-          />
-        ) : null}
+      {item.image_url ? (
+        <Image
+          source={{ uri: getNoticeImageUrl(item.image_url) }}
+          style={styles.cardImage}
+          resizeMode="cover"
+        />
+      ) : null}
 
-        <Text style={styles.title}>{item.title}</Text>
+      <Text style={styles.title}>{item.title}</Text>
 
-        {item.notice_date ? (
-          <Text style={styles.eventDateText}>📅 Event / deadline: {formatDate(item.notice_date)}</Text>
-        ) : null}
+      {item.notice_date ? (
+        <Text style={styles.eventDateText}>📅 Event / deadline: {formatDate(item.notice_date)}</Text>
+      ) : null}
 
-        <TouchableOpacity activeOpacity={0.75} onPress={() => setSelectedNotice(item)}>
-          <Text style={styles.detailsBtn}>Details →</Text>
-        </TouchableOpacity>
+      <TouchableOpacity activeOpacity={0.75} onPress={() => setSelectedNotice(item)}>
+        <Text style={styles.detailsBtn}>Details →</Text>
       </TouchableOpacity>
-    );
-  };
+    </TouchableOpacity>
+  );
 
   return (
     <View style={styles.container}>
@@ -370,26 +368,7 @@ const StudentNoticeBoard = ({ navigation, route }) => {
                 <View style={styles.modalHandle} />
 
                 <View style={styles.modalTopRow}>
-                  <View style={styles.badgeGroup}>
-                    {(() => {
-                      const cat = CATEGORY_COLORS[selectedNotice.category] || {
-                        bg: COLORS.lightGreen,
-                        text: COLORS.accentGreen,
-                      };
-                      return (
-                        <View style={[styles.tag, { backgroundColor: cat.bg }]}>
-                          <Text style={[styles.tagText, { color: cat.text }]}>
-                            {selectedNotice.category}
-                          </Text>
-                        </View>
-                      );
-                    })()}
-                    {selectedNotice.include_alumni ? (
-                      <View style={styles.alumniBadge}>
-                        <Text style={styles.alumniBadgeText}>ALUMNI</Text>
-                      </View>
-                    ) : null}
-                  </View>
+                  <NoticeBadges notice={selectedNotice} />
                   <Text style={styles.modalDate}>{formatDate(selectedNotice.created_at)}</Text>
                 </View>
 
