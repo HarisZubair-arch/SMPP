@@ -43,10 +43,16 @@ const LoginScreen = ({ navigation }) => {
       await login(email.trim(), password, role);
 
       // Kamyab login ke baad relevant dashboard par reset navigation
-      navigation.getParent()?.reset({
-        index: 0,
-        routes: [{ name: role === 'admin' ? 'AdminDashboard' : 'StudentDashboard' }],
-      });
+      // Each role has its own screen name, registered in App.js
+const dashboards = {
+  student: 'StudentDashboard',
+  teacher: 'TeacherDashboard',
+  admin: 'AdminDashboard',
+};
+navigation.getParent()?.reset({
+  index: 0,
+  routes: [{ name: dashboards[role] }],
+});
     } catch (err) {
       // Login error message display
       setError(err.message || 'Login failed. Please try again.');
@@ -117,6 +123,17 @@ const LoginScreen = ({ navigation }) => {
                   Student
                 </Text>
               </TouchableOpacity>
+
+{/* Teacher button: sets role to 'teacher', which is sent to the login API */}
+<TouchableOpacity
+  activeOpacity={0.8}
+  onPress={() => setRole('teacher')}
+  style={[styles.roleBtn, role === 'teacher' && styles.roleBtnActive]}
+>
+  <Text style={[styles.roleBtnText, role === 'teacher' && styles.roleBtnTextActive]}>
+    Teacher
+  </Text>
+</TouchableOpacity>
 
               {/* Admin role button */}
               <TouchableOpacity

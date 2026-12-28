@@ -6,6 +6,7 @@ import { createStackNavigator } from '@react-navigation/stack';
 import AuthNavigator from './src/navigation/AuthNavigator';
 import StudentNavigator from './src/navigation/StudentNavigator';
 import AdminNavigator from './src/navigation/AdminNavigator';
+import TeacherNavigator from './src/navigation/TeacherNavigator'; // FROM step 4
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { COLORS } from './src/theme';
 
@@ -31,6 +32,7 @@ function RootNavigator() {
       <RootStack.Screen name="Auth" component={AuthNavigator} />
       <RootStack.Screen name="StudentDashboard" component={StudentNavigator} />
       <RootStack.Screen name="AdminDashboard" component={AdminNavigator} />
+      <RootStack.Screen name="TeacherDashboard" component={TeacherNavigator} />
     </RootStack.Navigator>
   );
 }
