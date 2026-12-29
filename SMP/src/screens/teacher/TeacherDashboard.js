@@ -1,4 +1,5 @@
 // src/screens/teacher/TeacherDashboard.js
+// PURPOSE: Teacher's home screen with shortcut cards to notices, surveys, and profile
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,7 +27,47 @@ const TeacherDashboard = ({ navigation }) => {
       </View>
 
       <View style={styles.body}>
-        {/* GOES TO the Profile tab (we make it in step 4) */}
+        {/* GOES TO TeacherPostNotice (AdminPostNotice -> POST /notices) */}
+        <TouchableOpacity
+          style={styles.card}
+          onPress={() => navigation.navigate('TeacherPostNotice')}
+        >
+          <Text style={styles.cardEmoji}>📢</Text>
+          <Text style={styles.cardLabel}>Post Notice</Text>
+          <Text style={styles.cardArrow}>›</Text>
+        </TouchableOpacity>
+
+        {/* GOES TO the Notices tab (TeacherNoticeBoard -> GET /notices) */}
+        <TouchableOpacity
+          style={styles.card}
+          onPress={() => navigation.navigate('Notices')}
+        >
+          <Text style={styles.cardEmoji}>📋</Text>
+          <Text style={styles.cardLabel}>View Notices</Text>
+          <Text style={styles.cardArrow}>›</Text>
+        </TouchableOpacity>
+
+        {/* GOES TO TeacherCreateSurvey (AdminCreateSurvey -> POST /surveys) */}
+        <TouchableOpacity
+          style={styles.card}
+          onPress={() => navigation.navigate('TeacherCreateSurvey')}
+        >
+          <Text style={styles.cardEmoji}>📝</Text>
+          <Text style={styles.cardLabel}>Create Survey</Text>
+          <Text style={styles.cardArrow}>›</Text>
+        </TouchableOpacity>
+
+        {/* GOES TO TeacherSurveys (AdminSurveys -> GET /surveys?role=teacher) */}
+        <TouchableOpacity
+          style={styles.card}
+          onPress={() => navigation.navigate('TeacherSurveys')}
+        >
+          <Text style={styles.cardEmoji}>📊</Text>
+          <Text style={styles.cardLabel}>View Surveys</Text>
+          <Text style={styles.cardArrow}>›</Text>
+        </TouchableOpacity>
+
+        {/* GOES TO the Profile tab */}
         <TouchableOpacity style={styles.card} onPress={() => navigation.navigate('Profile')}>
           <Text style={styles.cardEmoji}>👤</Text>
           <Text style={styles.cardLabel}>My Profile</Text>
@@ -57,6 +98,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white,
     borderRadius: 16,
     padding: 16,
+    marginBottom: 12,
     elevation: 2,
   },
   cardEmoji: { fontSize: 22 },

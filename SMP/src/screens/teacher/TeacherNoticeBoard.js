@@ -1,5 +1,9 @@
 // src/screens/teacher/TeacherNoticeBoard.js
-// THIS SCREEN: notices with search, filters, details popup and comments
+// THIS SCREEN: watches ALL active notices with search, filters, details popup, comments, and + Post button
+// DATA IN:  noticeApi.getAllNotices() -> GET /notices -> SQL NOTICES (+ posted_by_name from USERS)
+//           commentApi.getComments(id) -> GET comments for the tapped notice
+// DATA OUT: commentApi.addComment(...) -> saves new comment with teacher's userId
+//           navigation.navigate('TeacherPostNotice') -> opens Post Notice form
 
 // useState = the screen's memory, useEffect = run code when something happens
 import React, { useEffect, useState } from 'react';
@@ -12,8 +16,9 @@ import { getNoticeImageUrl } from '../../utils/noticeImages'; // builds the imag
 
 const FILTERS = ['All', 'Academic', 'Facility', 'Event', 'Update']; // the filter buttons
 
-const TeacherNoticeBoard = () => {
-  const [notices, setNotices] = useState([]);                 // all notices
+// navigation comes from TeacherNavigator (needed for + Post button and auto-refresh on return)
+const TeacherNoticeBoard = ({ navigation }) => {
+  const [notices, setNotices] = useState([]);                 // all notices from backend
   const [error, setError] = useState('');                     // error message
   const [refreshing, setRefreshing] = useState(false);        // is the spinner showing?
   const [selectedNotice, setSelectedNotice] = useState(null); // tapped notice (null = popup closed)
@@ -22,10 +27,12 @@ const TeacherNoticeBoard = () => {
   const [search, setSearch] = useState('');                   // text in the search box
   const [category, setCategory] = useState('All');            // chosen filter
 
+  // FROM AuthContext: teacher's logged-in user id (USERS.id)
   const { session } = useAuth();
-  const userId = session?.user?.id;                           // the teacher's user id
+  const userId = session?.user?.id;
 
-  // Gets the notices: noticeApi.js -> backend -> database
+  // Gets ALL active notices: noticeApi.js -> backend -> SQL NOTICES table
+  // (no student/alumni filters passed, so backend returns every active notice)
   const loadNotices = async () => {
     try {
       const data = await noticeApi.getAllNotices(); // wait for the answer
@@ -48,7 +55,15 @@ const TeacherNoticeBoard = () => {
     loadNotices();
   }, []);
 
-  // Runs when a notice is opened or closed
+  // Reloads notices whenever the teacher comes back to this tab (e.g. after posting a notice)
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadNotices();
+    });
+    return unsubscribe;
+  }, [navigation]);
+
+  // Runs when a notice is opened or closed (loads comments from backend)
   useEffect(() => {
     setComments([]);    // remove the previous notice's comments
     setCommentText('');
@@ -59,7 +74,7 @@ const TeacherNoticeBoard = () => {
     }
   }, [selectedNotice]);
 
-  // Runs when Send is tapped
+  // Runs when Send is tapped -> GOES TO commentApi.addComment -> backend -> SQL NOTICE_COMMENTS
   const handleAddComment = async () => {
     const text = commentText.trim(); // remove extra spaces
     if (!text) return;               // don't send an empty comment
@@ -104,8 +119,19 @@ const TeacherNoticeBoard = () => {
 
   return (
     <View style={styles.container}>
-      {/* Search box and filter buttons */}
+      {/* Top title, + Post button, search box, and filter buttons */}
       <View style={styles.header}>
+        <View style={styles.headerTop}>
+          <Text style={styles.headerTitle}>Notices</Text>
+          {/* GOES TO TeacherPostNotice (AdminPostNotice) */}
+          <TouchableOpacity
+            style={styles.postBtn}
+            onPress={() => navigation.navigate('TeacherPostNotice')}
+          >
+            <Text style={styles.postBtnText}>+ Post</Text>
+          </TouchableOpacity>
+        </View>
+
         <TextInput
           style={styles.input}
           placeholder="Search by title..."
@@ -192,6 +218,10 @@ const TeacherNoticeBoard = () => {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   header: { paddingHorizontal: 16, paddingTop: 48 },
+  headerTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  headerTitle: { fontSize: 20, fontWeight: '800', color: COLORS.textPrimary },
+  postBtn: { backgroundColor: COLORS.accentGreen, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 7 },
+  postBtnText: { color: COLORS.white, fontWeight: '700', fontSize: 13 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
   chip: { backgroundColor: COLORS.cardFill, borderRadius: 50, paddingHorizontal: 14, paddingVertical: 7 },
   chipActive: { backgroundColor: COLORS.accentGreen },

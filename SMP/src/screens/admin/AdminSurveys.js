@@ -1,3 +1,9 @@
+// src/screens/admin/AdminSurveys.js
+// THIS SCREEN: Shows ALL active surveys and their vote results (used by BOTH Admin and Teacher)
+// DATA IN:  session.user.role from AuthContext ('admin' or 'teacher')
+//           surveyApi.getSurveys({ role }) -> GET /surveys?role=... -> SQL SURVEYS + SURVEY_OPTIONS
+//           surveyApi.getSurveyResults(id) -> GET /surveys/:id/results -> SQL SURVEY_VOTES counts
+// GOES TO:  TeacherCreateSurvey (if teacher) or AdminCreateSurvey (if admin) on "+ Create"
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -34,13 +40,18 @@ const AdminSurveys = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
 
+  // FROM AuthContext: tells backend and navigation whether an admin or teacher is viewing
+  const viewerRole = session?.user?.role || 'admin';
+  const createScreen =
+    viewerRole === 'teacher' ? 'TeacherCreateSurvey' : 'AdminCreateSurvey';
+
   const [surveys, setSurveys] = useState([]);
   const [resultsBySurvey, setResultsBySurvey] = useState({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
 
-  // Ek survey ke results load karke state mein rakhta hai
+  // Ek survey ke results load karke state mein rakhta hai (GET /surveys/:id/results)
   const loadSurveyResults = useCallback(async (surveyId) => {
     if (typeof surveyApi.getSurveyResults !== 'function') {
       Alert.alert('Info', 'Add getSurveyResults in surveyApi.js to view counts.');
@@ -55,11 +66,11 @@ const AdminSurveys = ({ navigation }) => {
     }
   }, []);
 
-  // Backend se surveys la kar state mein rakhta hai
+  // Backend se saare active surveys la kar state mein rakhta hai (GET /surveys?role=admin|teacher)
   const loadSurveys = useCallback(async () => {
     setError('');
     try {
-      const data = await surveyApi.getSurveys({ role: 'admin' });
+      const data = await surveyApi.getSurveys({ role: viewerRole });
       const list = Array.isArray(data) ? data : [];
       setSurveys(list);
     } catch (err) {
@@ -68,11 +79,13 @@ const AdminSurveys = ({ navigation }) => {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [viewerRole]);
 
+  // Runs when the screen opens AND every time you come back from creating a survey
   useEffect(() => {
-    loadSurveys();
-  }, [loadSurveys]);
+    const unsubscribe = navigation.addListener('focus', loadSurveys);
+    return unsubscribe;
+  }, [navigation, loadSurveys]);
 
   const handleRefresh = () => {
     setRefreshing(true);
@@ -103,7 +116,7 @@ const AdminSurveys = ({ navigation }) => {
     return parts.join(' • ');
   };
 
-  // Survey results box (admin view)
+  // Survey results box (admin + teacher view)
   const renderResults = (survey) => {
     const cached = resultsBySurvey[survey.id];
     const options = cached?.options || survey.options || [];
@@ -202,10 +215,11 @@ const AdminSurveys = ({ navigation }) => {
 
           <Text style={styles.headerTitle}>Manage Surveys</Text>
 
+          {/* GOES TO TeacherCreateSurvey (teacher) or AdminCreateSurvey (admin) */}
           <TouchableOpacity
             activeOpacity={0.75}
             style={styles.addBtn}
-            onPress={() => navigation.navigate('AdminCreateSurvey')}
+            onPress={() => navigation.navigate(createScreen)}
           >
             <Text style={styles.addBtnText}>+ Create</Text>
           </TouchableOpacity>
