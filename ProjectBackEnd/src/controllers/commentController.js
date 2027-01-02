@@ -39,6 +39,21 @@ const commentController = {
             }
 
             const pool = getPool();
+
+            // Block comments if the notice does not exist or has comments_disabled = 1
+            const noticeResult = await pool.request()
+                .input('notice_id', sql.Int, req.params.notice_id)
+                .query('SELECT id, comments_disabled FROM NOTICES WHERE id = @notice_id');
+
+            if (noticeResult.recordset.length === 0) {
+                return res.status(404).json({ message: 'Notice not found' });
+            }
+
+            const commentsDisabled = noticeResult.recordset[0].comments_disabled;
+            if (commentsDisabled === true || commentsDisabled === 1) {
+                return res.status(403).json({ message: 'Comments are disabled for this notice.' });
+            }
+
             const result = await pool.request()
                 .input('notice_id', sql.Int, req.params.notice_id)
                 .input('user_id', sql.Int, user_id)
@@ -82,7 +97,7 @@ const commentController = {
                 return res.status(404).json({ message: 'Comment not found' });
             }
 
-            const isOwner = commentResult.recordset[0].user_id === requesting_user_id;
+            const isOwner = Number(commentResult.recordset[0].user_id) === Number(requesting_user_id);
             const isAdmin = requesting_role === 'admin';
 
             if (!isOwner && !isAdmin) {

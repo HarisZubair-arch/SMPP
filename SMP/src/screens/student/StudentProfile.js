@@ -18,17 +18,69 @@ const getInitials = (name = '') =>
 
 // Database se aane wale technology_track ko readable text mein badalne ka helper
 const formatTechnologies = (raw) => {
-  if (!raw) return 'Not specified';
-  if (Array.isArray(raw)) return raw.length ? raw.join(', ') : 'Not specified';
+  if (raw === null || raw === undefined || raw === '') return '';
+  if (Array.isArray(raw)) return raw.filter(Boolean).join(', ');
   try {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return parsed.length ? parsed.join(', ') : 'Not specified';
+      return parsed.filter(Boolean).join(', ');
     }
   } catch (e) {
     // Agar JSON string nahi hai to plain string hi return kar dete hain
   }
-  return String(raw);
+  return String(raw).trim();
+};
+
+const FIELD_META = {
+  arid_number: { icon: '🎓', label: 'STUDENT ID', bg: '#e8f5e9', order: 1 },
+  department: { icon: '🏫', label: 'DEPARTMENT', bg: '#e3f2fd', order: 2 },
+  program: { icon: '📘', label: 'PROGRAM', bg: '#e8eaf6', order: 3 },
+  section: { icon: '🏷️', label: 'SECTION', bg: '#f3e5f5', order: 4 },
+  semester: { icon: '🗓️', label: 'SEMESTER', bg: '#e0f7fa', order: 5 },
+  gender: { icon: '👤', label: 'GENDER', bg: '#fff8e1', order: 6 },
+  status: { icon: '📌', label: 'STATUS', bg: '#e8f5e9', order: 7 },
+  cgpa: { icon: '📊', label: 'CGPA', bg: '#e1f5fe', order: 8 },
+  technology_track: { icon: '💻', label: 'TECHNOLOGY TRACK', bg: '#e0f2f1', order: 9 },
+  employment_status: { icon: '💼', label: 'EMPLOYMENT STATUS', bg: '#ede7f6', order: 10 },
+  email: { icon: '📧', label: 'EMAIL', bg: '#fff3e0', order: 11 },
+  phone: { icon: '📞', label: 'PHONE', bg: '#fce4ec', order: 12 },
+};
+
+const HIDDEN_KEYS = new Set([
+  'id',
+  'user_id',
+  'password',
+  'courses',
+  'created_at',
+  'updated_at',
+  'name',
+  'is_email_verified',
+  'is_phone_verified',
+  'email_verified',
+  'phone_verified',
+]);
+
+const formatLabel = (key) =>
+  FIELD_META[key]?.label ||
+  key
+    .replace(/_/g, ' ')
+    .toUpperCase();
+
+const formatFieldValue = (key, val) => {
+  if (key === 'cgpa') {
+    const num = Number(val);
+    return Number.isFinite(num) ? num.toFixed(2) : String(val);
+  }
+  if (key === 'technology_track') {
+    return formatTechnologies(val);
+  }
+  if (Array.isArray(val)) {
+    return val.filter(Boolean).join(', ');
+  }
+  if (typeof val === 'object') {
+    return JSON.stringify(val);
+  }
+  return String(val).trim();
 };
 
 const StudentProfile = ({ navigation }) => {
@@ -70,12 +122,31 @@ const StudentProfile = ({ navigation }) => {
   const isAlumni = student.status === 'alumni';
   const courses = Array.isArray(student.courses) ? student.courses : [];
 
-  const INFO_ROWS = [
-    { icon: '🎓', label: 'STUDENT ID', value: student.arid_number || '—', bg: '#e8f5e9' },
-    { icon: '🏫', label: 'DEPARTMENT', value: student.department || '—', bg: '#e3f2fd' },
-    { icon: '📧', label: 'EMAIL', value: user.email || '—', bg: '#fff3e0' },
-    { icon: '📞', label: 'PHONE', value: student.phone || 'Not provided', bg: '#fce4ec' },
-  ];
+  // Student + user ke non-empty fields dynamically collect karo (verification flags skip)
+  const mergedProfile = {
+    ...student,
+    ...(user.email && !student.email ? { email: user.email } : {}),
+  };
+
+  const infoRows = Object.entries(mergedProfile)
+    .filter(([key, val]) => {
+      if (HIDDEN_KEYS.has(key)) return false;
+      if (key.toLowerCase().includes('verified')) return false;
+      if (val === null || val === undefined) return false;
+      if (typeof val === 'string' && val.trim() === '') return false;
+      if (Array.isArray(val) && val.length === 0) return false;
+      if (typeof val === 'object' && !Array.isArray(val)) return false;
+      return formatFieldValue(key, val) !== '';
+    })
+    .map(([key, val]) => ({
+      key,
+      icon: FIELD_META[key]?.icon || '📄',
+      label: formatLabel(key),
+      value: formatFieldValue(key, val),
+      bg: FIELD_META[key]?.bg || '#f1f5f9',
+      order: FIELD_META[key]?.order ?? 999,
+    }))
+    .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
 
   const ALUMNI_ROWS = [
     {
@@ -87,7 +158,7 @@ const StudentProfile = ({ navigation }) => {
     {
       icon: '💻',
       label: 'TECHNOLOGY TRACK',
-      value: formatTechnologies(student.technology_track),
+      value: formatTechnologies(student.technology_track) || 'Not specified',
       bg: '#e0f2f1',
     },
   ];
@@ -153,25 +224,29 @@ const StudentProfile = ({ navigation }) => {
           <RefreshControl refreshing={refreshing} onRefresh={() => loadProfile(true)} />
         }
       >
-        {/* Card 1: Personal Information */}
+        {/* Card 1: Personal Information (Dynamic) */}
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Personal Information</Text>
-          {INFO_ROWS.map((row, i) => (
-            <View key={row.label}>
-              <View style={styles.infoRow}>
-                <View style={[styles.iconBox, { backgroundColor: row.bg }]}>
-                  <Text style={styles.iconBoxEmoji}>{row.icon}</Text>
+          {infoRows.length === 0 ? (
+            <Text style={styles.emptyCoursesText}>No profile details available</Text>
+          ) : (
+            infoRows.map((row, i) => (
+              <View key={row.key}>
+                <View style={styles.infoRow}>
+                  <View style={[styles.iconBox, { backgroundColor: row.bg }]}>
+                    <Text style={styles.iconBoxEmoji}>{row.icon}</Text>
+                  </View>
+
+                  <View style={styles.infoContent}>
+                    <Text style={styles.infoLabel}>{row.label}</Text>
+                    <Text style={styles.infoValue}>{row.value}</Text>
+                  </View>
                 </View>
 
-                <View style={styles.infoContent}>
-                  <Text style={styles.infoLabel}>{row.label}</Text>
-                  <Text style={styles.infoValue}>{row.value}</Text>
-                </View>
+                {i < infoRows.length - 1 && <View style={styles.rowDivider} />}
               </View>
-
-              {i < INFO_ROWS.length - 1 && <View style={styles.rowDivider} />}
-            </View>
-          ))}
+            ))
+          )}
         </View>
 
         {/* Card 2: Enrolled Courses — sirf current students ke liye */}

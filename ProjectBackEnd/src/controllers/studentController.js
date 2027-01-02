@@ -27,6 +27,7 @@ const studentController = {
             let query = `
                 SELECT s.id, s.arid_number, s.program, s.semester,
                        s.status, s.department, s.gender, s.section,
+                       s.cgpa,
                        s.employment_status, s.technology_track,
                        u.name, u.email
                 FROM STUDENTS s
@@ -44,7 +45,7 @@ const studentController = {
             }
 
             if (search) {
-                query += ' AND (u.name LIKE @search OR s.arid_number LIKE @search)';
+                query += ' AND (u.name LIKE @search OR s.arid_number LIKE @search OR s.technology_track LIKE @search)';
                 request.input('search', sql.NVarChar, `%${search}%`);
             }
 
@@ -83,6 +84,7 @@ const studentController = {
                 .query(`
                     SELECT s.id, s.arid_number, s.phone, s.program, s.semester,
                            s.status, s.department, s.gender, s.section,
+                           s.cgpa,
                            s.is_email_verified, s.is_phone_verified,
                            s.employment_status, s.technology_track,
                            u.name, u.email
@@ -113,6 +115,7 @@ const studentController = {
                 .query(`
                     SELECT s.id, s.arid_number, s.phone, s.program, s.semester,
                            s.status, s.department, s.gender, s.section,
+                           s.cgpa,
                            s.is_email_verified, s.is_phone_verified,
                            s.employment_status, s.technology_track,
                            u.name, u.email

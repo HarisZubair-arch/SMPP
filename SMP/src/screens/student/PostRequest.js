@@ -25,6 +25,7 @@ import { uploadNoticeImage } from '../../utils/noticeImages';
 
 const CATEGORIES = ['Academic', 'Facility', 'Event', 'Update'];
 const DEPT_OPTIONS = ['CS', 'SE', 'AI'];
+const BATCH_OPTIONS = ['21', '22', '23', '24', '25', '26'];
 const SEMESTER_OPTIONS = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
 const GENDER_OPTIONS = ['All', 'Male', 'Female'];
 const STATUS_OPTIONS = [
@@ -44,6 +45,19 @@ const GROUP_EMPLOYMENT_OPTIONS = [
   'Higher Studies',
   'Business / Freelancing',
 ];
+const STUDENT_TECHNOLOGY_OPTIONS = [
+  'React Native',
+  'Flutter',
+  'iOS',
+  'Web',
+  'Web Development',
+  'Mobile App Development',
+  'AI / Data Science',
+  'Full Stack Web/Mobile',
+  'UI / UX Design',
+  'DevOps / Cloud',
+  'Cyber Security',
+];
 const ALUMNI_TECHNOLOGY_OPTIONS = [
   'Web Development',
   'Mobile App Development',
@@ -56,6 +70,7 @@ const ALUMNI_TECHNOLOGY_OPTIONS = [
 
 const createEmptyGroup = () => ({
   departments: [],
+  batches: [],
   semesters: [],
   sections: [],
   gender: 'All',
@@ -63,9 +78,35 @@ const createEmptyGroup = () => ({
   employment_status: [],
   technologies: [],
   sectionText: '',
+  min_cgpa: '',
+  max_cgpa: '',
 });
 
-// Single-select chip row
+const parseOptionalCgpa = (raw) => {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (trimmed === '') return null;
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? num : NaN;
+};
+
+const validateCgpaPair = (rawMin, rawMax, labelPrefix = '') => {
+  const minVal = parseOptionalCgpa(rawMin);
+  const maxVal = parseOptionalCgpa(rawMax);
+  const prefix = labelPrefix ? `${labelPrefix}: ` : '';
+
+  if (Number.isNaN(minVal) || (minVal !== null && (minVal < 0 || minVal > 4))) {
+    return `${prefix}Min CGPA must be between 0.00 and 4.00.`;
+  }
+  if (Number.isNaN(maxVal) || (maxVal !== null && (maxVal < 0 || maxVal > 4))) {
+    return `${prefix}Max CGPA must be between 0.00 and 4.00.`;
+  }
+  if (minVal !== null && maxVal !== null && minVal > maxVal) {
+    return `${prefix}Min CGPA cannot be greater than Max CGPA.`;
+  }
+  return '';
+};
+
 const ChipRow = ({ items, value, onChange }) => (
   <View style={styles.chipWrap}>
     {items.map((item) => {
@@ -84,7 +125,6 @@ const ChipRow = ({ items, value, onChange }) => (
   </View>
 );
 
-// Multi-select chip row (supports plain strings or { label, value } objects)
 const MultiChipRow = ({ items, selected, onToggle, showCheck = false }) => (
   <View style={styles.chipWrap}>
     {items.map((item) => {
@@ -151,14 +191,26 @@ const PostRequest = ({ navigation }) => {
   const [noticeDate, setNoticeDate] = useState(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
 
+  const [isPriority, setIsPriority] = useState(false);
+  const [disableComments, setDisableComments] = useState(false);
+
+  // Feedback / review notice request options (for alumni Option A ownership flow)
+  const [feedbackEnabled, setFeedbackEnabled] = useState(false);
+  const [feedbackButtonLabel, setFeedbackButtonLabel] = useState('Give Feedback');
+  const [feedbackQuestions, setFeedbackQuestions] = useState(['']);
+
   const [departmentMode, setDepartmentMode] = useState('all');
   const [selectedDepartments, setSelectedDepartments] = useState([]);
+  const [selectedBatches, setSelectedBatches] = useState([]);
+  const [selectedStudentTechs, setSelectedStudentTechs] = useState([]);
   const [semesterFrom, setSemesterFrom] = useState('1st');
   const [semesterTo, setSemesterTo] = useState('8th');
   const [genderTarget, setGenderTarget] = useState('All');
   const [sectionTarget, setSectionTarget] = useState('');
-  const [excludeCurrentStudent, setExcludeCurrentStudent] = useState(false);
+  const [minCgpa, setMinCgpa] = useState('');
+  const [maxCgpa, setMaxCgpa] = useState('');
 
+  const [excludeCurrentStudent, setExcludeCurrentStudent] = useState(false);
   const [includeAlumni, setIncludeAlumni] = useState(false);
   const [alumniEmploymentStatus, setAlumniEmploymentStatus] = useState('All');
   const [selectedAlumniTechs, setSelectedAlumniTechs] = useState([]);
@@ -188,21 +240,33 @@ const PostRequest = ({ navigation }) => {
       if (nextVal) {
         setDepartmentMode('all');
         setSelectedDepartments([]);
+        setSelectedBatches([]);
+        setSelectedStudentTechs([]);
         setSemesterFrom(null);
         setSemesterTo(null);
         setGenderTarget(null);
         setSectionTarget('');
+        setMinCgpa('');
+        setMaxCgpa('');
       } else {
         setSemesterFrom('1st');
         setSemesterTo('8th');
         setGenderTarget('All');
       }
+      setErrors((e) => ({ ...e, department: '', cgpa: '' }));
       return nextVal;
     });
   };
 
   const addGroup = () => setGroups((prev) => [...prev, createEmptyGroup()]);
-  const removeGroup = (index) => setGroups((prev) => prev.filter((_, i) => i !== index));
+  const removeGroup = (index) => {
+    setGroups((prev) => prev.filter((_, i) => i !== index));
+    setErrors((e) => {
+      const next = { ...e };
+      delete next[`group_cgpa_${index}`];
+      return next;
+    });
+  };
 
   const toggleGroupItem = (index, field, value) => {
     setGroups((prev) =>
@@ -219,6 +283,24 @@ const PostRequest = ({ navigation }) => {
 
   const setGroupField = (index, field, value) => {
     setGroups((prev) => prev.map((g, i) => (i === index ? { ...g, [field]: value } : g)));
+    if (field === 'min_cgpa' || field === 'max_cgpa') {
+      setErrors((e) => ({ ...e, [`group_cgpa_${index}`]: '' }));
+    }
+  };
+
+  const updateFeedbackQuestion = (index, text) => {
+    setFeedbackQuestions((prev) => prev.map((q, i) => (i === index ? text : q)));
+  };
+
+  const addFeedbackQuestion = () => {
+    setFeedbackQuestions((prev) => (prev.length >= 3 ? prev : [...prev, '']));
+  };
+
+  const removeFeedbackQuestion = (index) => {
+    setFeedbackQuestions((prev) => {
+      const next = prev.filter((_, i) => i !== index);
+      return next.length > 0 ? next : [''];
+    });
   };
 
   const loadRejectedRequests = useCallback(async () => {
@@ -266,6 +348,17 @@ const PostRequest = ({ navigation }) => {
     if (description.trim().length < 20) {
       e.description = 'Please provide more detail (min 20 characters).';
     }
+
+    if (useMultiGroups) {
+      groups.forEach((g, idx) => {
+        const msg = validateCgpaPair(g.min_cgpa, g.max_cgpa, `Group ${idx + 1}`);
+        if (msg) e[`group_cgpa_${idx}`] = msg;
+      });
+    } else if (!oldFiltersDisabled) {
+      const msg = validateCgpaPair(minCgpa, maxCgpa);
+      if (msg) e.cgpa = msg;
+    }
+
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -281,19 +374,33 @@ const PostRequest = ({ navigation }) => {
       const image_url = await uploadNoticeImage(image);
 
       const targetAudiencePayload = useMultiGroups
-        ? groups.map((g) => ({
-            departments: g.departments,
-            semesters: g.semesters,
-            sections: g.sectionText
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean),
-            gender: g.gender,
-            status: g.status,
-            employment_status: g.employment_status,
-            technologies: g.technologies,
-          }))
+        ? groups.map((g) => {
+            const gMin = parseOptionalCgpa(g.min_cgpa);
+            const gMax = parseOptionalCgpa(g.max_cgpa);
+            return {
+              departments: g.departments,
+              batches: g.batches,
+              semesters: g.semesters,
+              sections: g.sectionText
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean),
+              gender: g.gender,
+              status: g.status,
+              employment_status: g.employment_status,
+              technologies: g.technologies,
+              min_cgpa: Number.isNaN(gMin) ? null : gMin,
+              max_cgpa: Number.isNaN(gMax) ? null : gMax,
+            };
+          })
         : null;
+
+      const parsedMinCgpa = !oldFiltersDisabled ? parseOptionalCgpa(minCgpa) : null;
+      const parsedMaxCgpa = !oldFiltersDisabled ? parseOptionalCgpa(maxCgpa) : null;
+
+      const cleanQuestions = feedbackEnabled
+        ? feedbackQuestions.map((q) => q.trim()).filter(Boolean).slice(0, 3)
+        : [];
 
       await noticeRequestApi.createRequest({
         student_id: session.student.id,
@@ -304,13 +411,24 @@ const PostRequest = ({ navigation }) => {
         notice_date: noticeDate
           ? `${noticeDate.getFullYear()}-${String(noticeDate.getMonth() + 1).padStart(2, '0')}-${String(noticeDate.getDate()).padStart(2, '0')}`
           : null,
+        is_priority: isPriority,
+        comments_disabled: feedbackEnabled ? false : disableComments,
+        feedback_enabled: feedbackEnabled,
+        feedback_button_label: feedbackEnabled
+          ? (feedbackButtonLabel.trim().slice(0, 60) || 'Give Feedback')
+          : null,
+        feedback_questions: cleanQuestions,
         department_mode: oldFiltersDisabled ? 'all' : departmentMode,
         department_targets: oldFiltersDisabled ? [] : selectedDepartments,
+        batch_targets: oldFiltersDisabled ? [] : selectedBatches,
+        student_technologies: oldFiltersDisabled ? [] : selectedStudentTechs,
         course_targets: [],
         semester_from: oldFiltersDisabled ? null : semesterFrom,
         semester_to: oldFiltersDisabled ? null : semesterTo,
         gender: oldFiltersDisabled ? null : genderTarget,
         section: oldFiltersDisabled ? null : sectionTarget.trim(),
+        min_cgpa: Number.isNaN(parsedMinCgpa) ? null : parsedMinCgpa,
+        max_cgpa: Number.isNaN(parsedMaxCgpa) ? null : parsedMaxCgpa,
         include_alumni: useMultiGroups ? false : includeAlumni,
         alumni_employment_status: !useMultiGroups && includeAlumni ? alumniEmploymentStatus : null,
         alumni_technologies: !useMultiGroups && includeAlumni ? selectedAlumniTechs : [],
@@ -447,6 +565,65 @@ const PostRequest = ({ navigation }) => {
             </View>
           </View>
 
+          {/* Feedback & Review Notice Request Card */}
+          <View style={styles.card}>
+            <View style={styles.switchRow}>
+              <View style={styles.flex}>
+                <Text style={styles.sectionHeadingNoMargin}>Feedback & Review Notice</Text>
+                <Text style={styles.helperSubtext}>
+                  After admin approval, you can view feedback and review/reply on this notice
+                </Text>
+              </View>
+              <Switch
+                value={feedbackEnabled}
+                trackColor={{ false: '#dcdcdc', true: COLORS.lightGreen }}
+                thumbColor={feedbackEnabled ? COLORS.primaryGreen : '#f4f3f4'}
+                onValueChange={(val) => {
+                  setFeedbackEnabled(val);
+                  if (val) setDisableComments(false);
+                }}
+              />
+            </View>
+
+            {feedbackEnabled && (
+              <View style={styles.alumniBox}>
+                <Text style={styles.miniLabel}>Button Label (Optional)</Text>
+                <TextInput
+                  style={styles.dropdownWhite}
+                  placeholder="Give Feedback"
+                  placeholderTextColor={COLORS.placeholder}
+                  value={feedbackButtonLabel}
+                  maxLength={60}
+                  onChangeText={setFeedbackButtonLabel}
+                />
+
+                <Text style={styles.miniLabelSpaced}>Feedback Questions (Up to 3 · Optional)</Text>
+                {feedbackQuestions.map((q, idx) => (
+                  <View key={idx} style={styles.questionRow}>
+                    <TextInput
+                      style={[styles.dropdownWhite, styles.flex]}
+                      placeholder={`Question ${idx + 1}...`}
+                      placeholderTextColor={COLORS.placeholder}
+                      value={q}
+                      onChangeText={(txt) => updateFeedbackQuestion(idx, txt)}
+                    />
+                    {feedbackQuestions.length > 1 && (
+                      <TouchableOpacity onPress={() => removeFeedbackQuestion(idx)}>
+                        <Text style={styles.removeGroupText}>Remove</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                ))}
+
+                {feedbackQuestions.length < 3 && (
+                  <TouchableOpacity style={styles.addGroupBtn} onPress={addFeedbackQuestion}>
+                    <Text style={styles.addGroupText}>+ Add Question</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
+          </View>
+
           <View style={styles.card}>
             <Text style={styles.sectionHeading}>Target Audience</Text>
 
@@ -462,7 +639,10 @@ const PostRequest = ({ navigation }) => {
                   value={useMultiGroups}
                   trackColor={{ false: '#dcdcdc', true: COLORS.lightGreen }}
                   thumbColor={useMultiGroups ? COLORS.primaryGreen : '#f4f3f4'}
-                  onValueChange={setUseMultiGroups}
+                  onValueChange={(val) => {
+                    setUseMultiGroups(val);
+                    setErrors({});
+                  }}
                 />
               </View>
             </View>
@@ -485,6 +665,13 @@ const PostRequest = ({ navigation }) => {
                       items={DEPT_OPTIONS}
                       selected={group.departments}
                       onToggle={(val) => toggleGroupItem(index, 'departments', val)}
+                    />
+
+                    <Text style={styles.miniLabelSpaced}>Batches (empty = All)</Text>
+                    <MultiChipRow
+                      items={BATCH_OPTIONS}
+                      selected={group.batches}
+                      onToggle={(val) => toggleGroupItem(index, 'batches', val)}
                     />
 
                     <Text style={styles.miniLabelSpaced}>Semesters (empty = All)</Text>
@@ -510,6 +697,37 @@ const PostRequest = ({ navigation }) => {
                       onChange={(val) => setGroupField(index, 'gender', val)}
                     />
 
+                    <Text style={styles.miniLabelSpaced}>CGPA Range (optional)</Text>
+                    <View style={styles.rowGap}>
+                      <TextInput
+                        style={[
+                          styles.input,
+                          styles.flex,
+                          errors[`group_cgpa_${index}`] && styles.inputError,
+                        ]}
+                        placeholder="Min (e.g. 3.00)"
+                        placeholderTextColor={COLORS.placeholder}
+                        value={group.min_cgpa}
+                        keyboardType="decimal-pad"
+                        onChangeText={(txt) => setGroupField(index, 'min_cgpa', txt)}
+                      />
+                      <TextInput
+                        style={[
+                          styles.input,
+                          styles.flex,
+                          errors[`group_cgpa_${index}`] && styles.inputError,
+                        ]}
+                        placeholder="Max (e.g. 4.00)"
+                        placeholderTextColor={COLORS.placeholder}
+                        value={group.max_cgpa}
+                        keyboardType="decimal-pad"
+                        onChangeText={(txt) => setGroupField(index, 'max_cgpa', txt)}
+                      />
+                    </View>
+                    {errors[`group_cgpa_${index}`] ? (
+                      <Text style={styles.errorText}>{errors[`group_cgpa_${index}`]}</Text>
+                    ) : null}
+
                     <Text style={styles.miniLabelSpaced}>Status (empty = Both)</Text>
                     <MultiChipRow
                       items={STATUS_OPTIONS}
@@ -526,7 +744,7 @@ const PostRequest = ({ navigation }) => {
 
                     <Text style={styles.miniLabelSpaced}>Technologies (optional)</Text>
                     <MultiChipRow
-                      items={ALUMNI_TECHNOLOGY_OPTIONS}
+                      items={STUDENT_TECHNOLOGY_OPTIONS}
                       selected={group.technologies}
                       onToggle={(val) => toggleGroupItem(index, 'technologies', val)}
                     />
@@ -539,7 +757,6 @@ const PostRequest = ({ navigation }) => {
               </View>
             )}
 
-            {/* Existing Filters — visible but disabled when Custom Target Groups is ON */}
             <View style={oldFiltersDisabled && styles.disabledBlock} pointerEvents={oldFiltersDisabled ? 'none' : 'auto'}>
               <View style={styles.fieldWrapper}>
                 <Text style={styles.fieldLabel}>Target Departments</Text>
@@ -550,6 +767,16 @@ const PostRequest = ({ navigation }) => {
                   onToggle={(val) => toggleItem(setSelectedDepartments, val)}
                 />
                 {errors.department ? <Text style={styles.errorText}>{errors.department}</Text> : null}
+              </View>
+
+              <View style={styles.fieldWrapper}>
+                <Text style={styles.fieldLabel}>Target Batch (Optional · ARID Prefix)</Text>
+                <MultiChipRow
+                  items={BATCH_OPTIONS}
+                  selected={selectedBatches}
+                  onToggle={(val) => toggleItem(setSelectedBatches, val)}
+                  showCheck
+                />
               </View>
 
               <View style={styles.fieldWrapper}>
@@ -582,6 +809,18 @@ const PostRequest = ({ navigation }) => {
               </View>
 
               <View style={styles.fieldWrapper}>
+                <Text style={styles.fieldLabel}>
+                  Student Technology Track (7th/8th Sem · Optional)
+                </Text>
+                <MultiChipRow
+                  items={STUDENT_TECHNOLOGY_OPTIONS}
+                  selected={selectedStudentTechs}
+                  onToggle={(val) => toggleItem(setSelectedStudentTechs, val)}
+                  showCheck
+                />
+              </View>
+
+              <View style={styles.fieldWrapper}>
                 <Text style={styles.fieldLabel}>Target Gender</Text>
                 <TouchableOpacity
                   activeOpacity={0.75}
@@ -607,6 +846,47 @@ const PostRequest = ({ navigation }) => {
                   onChangeText={setSectionTarget}
                 />
               </View>
+
+              <View style={styles.fieldWrapper}>
+                <Text style={styles.fieldLabel}>Target CGPA Range (Optional)</Text>
+                <View style={styles.rowGap}>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      styles.flex,
+                      oldFiltersDisabled && styles.disabledInput,
+                      errors.cgpa && styles.inputError,
+                    ]}
+                    placeholder="Min (e.g. 3.00)"
+                    placeholderTextColor={COLORS.placeholder}
+                    value={minCgpa}
+                    editable={!oldFiltersDisabled}
+                    keyboardType="decimal-pad"
+                    onChangeText={(val) => {
+                      setMinCgpa(val);
+                      setErrors((e) => ({ ...e, cgpa: '' }));
+                    }}
+                  />
+                  <TextInput
+                    style={[
+                      styles.input,
+                      styles.flex,
+                      oldFiltersDisabled && styles.disabledInput,
+                      errors.cgpa && styles.inputError,
+                    ]}
+                    placeholder="Max (e.g. 4.00)"
+                    placeholderTextColor={COLORS.placeholder}
+                    value={maxCgpa}
+                    editable={!oldFiltersDisabled}
+                    keyboardType="decimal-pad"
+                    onChangeText={(val) => {
+                      setMaxCgpa(val);
+                      setErrors((e) => ({ ...e, cgpa: '' }));
+                    }}
+                  />
+                </View>
+                {errors.cgpa ? <Text style={styles.errorText}>{errors.cgpa}</Text> : null}
+              </View>
             </View>
 
             <View style={[styles.fieldWrapper, styles.lastField, useMultiGroups && styles.disabledBlock]} pointerEvents={useMultiGroups ? 'none' : 'auto'}>
@@ -623,7 +903,7 @@ const PostRequest = ({ navigation }) => {
 
               {excludeCurrentStudent ? (
                 <Text style={styles.excludeHint}>
-                  Department, semester, gender, and section are cleared. Only alumni options remain active.
+                  Department, batch, semester, student technology, gender, section, and CGPA are cleared. Only alumni options remain active.
                 </Text>
               ) : null}
             </View>
@@ -676,6 +956,29 @@ const PostRequest = ({ navigation }) => {
               </View>
             )}
           </View>
+
+          <TouchableOpacity
+            activeOpacity={0.75}
+            style={styles.disableCommentsRow}
+            onPress={() => setIsPriority((prev) => !prev)}
+          >
+            <View style={[styles.checkboxBox, isPriority && styles.checkboxBoxChecked]}>
+              {isPriority && <Text style={styles.checkboxTick}>✓</Text>}
+            </View>
+            <Text style={styles.disableCommentsLabel}>Priority Notice (Request pinning · max 4)</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.75}
+            style={[styles.disableCommentsRow, feedbackEnabled && styles.disabledBlock]}
+            disabled={feedbackEnabled}
+            onPress={() => setDisableComments((prev) => !prev)}
+          >
+            <View style={[styles.checkboxBox, disableComments && styles.checkboxBoxChecked]}>
+              {disableComments && <Text style={styles.checkboxTick}>✓</Text>}
+            </View>
+            <Text style={styles.disableCommentsLabel}>disable comments</Text>
+          </TouchableOpacity>
 
           <PillButton title="SUBMIT REQUEST" onPress={handleSubmit} loading={loading} />
 
@@ -823,6 +1126,7 @@ const styles = StyleSheet.create({
   fieldWrapper: { marginBottom: 16 },
   lastField: { marginBottom: 0 },
   rowGap: { flexDirection: 'row', gap: 10 },
+  questionRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
   disabledBlock: { opacity: 0.45 },
   disabledInput: { opacity: 0.5 },
   fieldLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textSubtitle, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 7 },
@@ -840,6 +1144,14 @@ const styles = StyleSheet.create({
   dropdownPlaceholder: { fontSize: 14, color: COLORS.placeholder },
   dropdownArrow: { fontSize: 15, color: COLORS.textSubtitle },
   excludeCheckboxRow: { flexDirection: 'row', alignItems: 'center', marginTop: 10, gap: 9 },
+  disableCommentsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 4,
+    marginBottom: 14,
+  },
+  disableCommentsLabel: { fontSize: 14, color: COLORS.textPrimary, fontWeight: '600' },
   checkboxBox: { width: 18, height: 18, borderRadius: 5, borderWidth: 1.5, borderColor: COLORS.textSubtitle, backgroundColor: COLORS.white, alignItems: 'center', justifyContent: 'center' },
   checkboxBoxChecked: { backgroundColor: COLORS.primaryGreen, borderColor: COLORS.primaryGreen },
   checkboxTick: { fontSize: 12, fontWeight: '800', color: COLORS.white, lineHeight: 14 },

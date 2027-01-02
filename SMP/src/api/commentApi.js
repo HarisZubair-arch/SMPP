@@ -1,4 +1,3 @@
-// src/api/commentApi.js
 import { get, post, del } from './client';
 
 // getComments: Kisi notice ke neechay jitne comments hain unhein fetch karta hai

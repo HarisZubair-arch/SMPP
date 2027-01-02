@@ -20,8 +20,12 @@ import { COLORS } from '../../theme';
 import { useAuth } from '../../context/AuthContext';
 import * as noticeApi from '../../api/noticeApi';
 import * as commentApi from '../../api/commentApi';
+import * as feedbackApi from '../../api/feedbackApi';
 import { getNoticeImageUrl, uploadNoticeImage } from '../../utils/noticeImages';
 
+const MAX_PINNED_NOTICES = 4;
+
+// Category pill palettes for notice cards and modals
 const CATEGORY_COLORS = {
   Academic: { bg: '#e8f5e9', text: '#1d7837' },
   Update: { bg: '#fff3e0', text: '#e65100' },
@@ -29,6 +33,7 @@ const CATEGORY_COLORS = {
   Facility: { bg: '#fce4ec', text: '#880e4f' },
 };
 
+// Human-readable department labels for legacy notice targeting summaries
 const DEPT_NAMES = {
   BSCS: 'Computer Science',
   CS: 'Computer Science',
@@ -39,6 +44,7 @@ const DEPT_NAMES = {
   ALUMNI: 'Alumni',
 };
 
+// Date, timestamp, and avatar helpers
 const formatDate = (iso) => {
   if (!iso) return '';
   return new Date(iso).toLocaleDateString('en-US', {
@@ -66,6 +72,22 @@ const getInitials = (name = '') =>
     .map((w) => w[0]?.toUpperCase())
     .join('') || '?';
 
+const isCommentsDisabled = (notice) => {
+  const val = notice?.comments_disabled;
+  return val === true || val === 1 || val === '1';
+};
+
+const isPinnedNotice = (notice) => {
+  const val = notice?.is_pinned;
+  return val === true || val === 1 || val === '1';
+};
+
+const isFeedbackEnabled = (notice) => {
+  const val = notice?.feedback_enabled;
+  return val === true || val === 1 || val === '1';
+};
+
+// Safely normalizes JSON array strings or scalar values from API responses
 function parseJsonList(val) {
   if (!val) return [];
   if (Array.isArray(val)) return val;
@@ -77,8 +99,24 @@ function parseJsonList(val) {
   }
 }
 
+// Formats a CGPA range consistently across groups and legacy notice fields
+const formatCgpaRange = (minRaw, maxRaw) => {
+  const hasMin = minRaw !== null && minRaw !== undefined && String(minRaw).trim() !== '';
+  const hasMax = maxRaw !== null && maxRaw !== undefined && String(maxRaw).trim() !== '';
+  if (!hasMin && !hasMax) return '';
+
+  const minVal = hasMin ? Number(minRaw) : null;
+  const maxVal = hasMax ? Number(maxRaw) : null;
+  const minStr = Number.isFinite(minVal) ? minVal.toFixed(2) : String(minRaw);
+  const maxStr = Number.isFinite(maxVal) ? maxVal.toFixed(2) : String(maxRaw);
+
+  if (hasMin && hasMax) return `CGPA ${minStr}–${maxStr}`;
+  if (hasMin) return `CGPA ≥ ${minStr}`;
+  return `CGPA ≤ ${maxStr}`;
+};
+
+// Builds a human-readable audience label from custom OR-groups or legacy targeting fields
 const audienceOf = (item) => {
-  // 1. Check Custom Target Groups first
   if (item.target_audience) {
     let groups = [];
     try {
@@ -95,15 +133,35 @@ const audienceOf = (item) => {
         const g = groups[i];
         const parts = [];
 
-        if (g.departments && g.departments.length > 0) parts.push(g.departments.join(', '));
+        const departments = parseJsonList(g.departments);
+        if (departments.length > 0) parts.push(departments.join(', '));
         else parts.push('All Depts');
 
-        if (g.semesters && g.semesters.length > 0) parts.push('Sem ' + g.semesters.join(', '));
-        if (g.sections && g.sections.length > 0) parts.push('Sec ' + g.sections.join(', '));
+        const semesters = parseJsonList(g.semesters);
+        if (semesters.length > 0) parts.push('Sem ' + semesters.join(', '));
+
+        const sections = parseJsonList(g.sections);
+        if (sections.length > 0) parts.push('Sec ' + sections.join(', '));
+
         if (g.gender && g.gender !== 'All') parts.push(g.gender);
-        if (g.status && g.status.length > 0) parts.push(g.status.join('/'));
-        if (g.employment_status && g.employment_status.length > 0) parts.push(g.employment_status.join(', '));
-        if (g.technologies && g.technologies.length > 0) parts.push('Tech: ' + g.technologies.join(', '));
+
+        const cgpaLabel = formatCgpaRange(g.min_cgpa, g.max_cgpa);
+        if (cgpaLabel) parts.push(cgpaLabel);
+
+        const statuses = parseJsonList(g.status);
+        if (statuses.length > 0) {
+          parts.push(statuses.map((s) => (s === 'alumni' ? 'Alumni' : 'Current')).join('/'));
+        }
+
+        const employment = parseJsonList(g.employment_status);
+        if (employment.length > 0) {
+          parts.push(employment.join(', '));
+        }
+
+        const technologies = parseJsonList(g.technologies);
+        if (technologies.length > 0) {
+          parts.push('Tech: ' + technologies.join(', '));
+        }
 
         text.push('Group ' + (i + 1) + ': ' + parts.join(' · '));
       }
@@ -111,7 +169,6 @@ const audienceOf = (item) => {
     }
   }
 
-  // 2. Old filters fallback (if no custom groups)
   const targets = parseJsonList(item.department_targets);
   const dept =
     item.department_mode === 'include'
@@ -126,6 +183,9 @@ const audienceOf = (item) => {
       : 'All Semesters';
 
   let base = `${dept} · ${sem}`;
+
+  const legacyCgpa = formatCgpaRange(item.min_cgpa, item.max_cgpa);
+  if (legacyCgpa) base += ` · ${legacyCgpa}`;
 
   if (item.include_alumni) {
     base += ' · Alumni';
@@ -148,6 +208,9 @@ const NoticeBadges = ({ notice, showOfficial = false }) => {
     bg: COLORS.lightGreen,
     text: COLORS.accentGreen,
   };
+  const commentsOff = isCommentsDisabled(notice);
+  const pinned = isPinnedNotice(notice);
+
   return (
     <View style={styles.modalBadgeRow}>
       {showOfficial ? (
@@ -159,9 +222,19 @@ const NoticeBadges = ({ notice, showOfficial = false }) => {
           <Text style={[styles.tagText, { color: cat.text }]}>{notice.category}</Text>
         </View>
       )}
+      {pinned ? (
+        <View style={styles.pinnedBadge}>
+          <Text style={styles.pinnedBadgeText}>📌 PINNED</Text>
+        </View>
+      ) : null}
       {notice.include_alumni ? (
         <View style={styles.alumniBadge}>
           <Text style={styles.alumniBadgeText}>ALUMNI</Text>
+        </View>
+      ) : null}
+      {commentsOff ? (
+        <View style={styles.commentsOffBadge}>
+          <Text style={styles.commentsOffBadgeText}>🔒 COMMENTS OFF</Text>
         </View>
       ) : null}
     </View>
@@ -178,12 +251,28 @@ const AdminNoticeBoard = ({ navigation, route }) => {
   const [search, setSearch] = useState('');
   const [selectedNotice, setSelectedNotice] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [pinningId, setPinningId] = useState(null);
+  const [togglingCommentsId, setTogglingCommentsId] = useState(null);
 
   const [comments, setComments] = useState([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [commentImage, setCommentImage] = useState(null);
   const [postingComment, setPostingComment] = useState(false);
+
+  // Feedback summary, responses list, and poster review modal state
+  const [feedbackNotice, setFeedbackNotice] = useState(null);
+  const [feedbackSummary, setFeedbackSummary] = useState({ total: 0, average_rating: 0 });
+  const [feedbackItems, setFeedbackItems] = useState([]);
+  const [feedbackLoading, setFeedbackLoading] = useState(false);
+  const [reviewingItem, setReviewingItem] = useState(null);
+  const [reviewerRating, setReviewerRating] = useState(5);
+  const [reviewerComment, setReviewerComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+
+  const commentsDisabled = isCommentsDisabled(selectedNotice);
+  const pinnedCount = notices.filter(isPinnedNotice).length;
+  const pinLimitReached = pinnedCount >= MAX_PINNED_NOTICES;
 
   const loadNotices = useCallback(async () => {
     setLoading(true);
@@ -206,6 +295,13 @@ const AdminNoticeBoard = ({ navigation, route }) => {
   }, [loadNotices]);
 
   useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadNotices();
+    });
+    return unsubscribe;
+  }, [navigation, loadNotices]);
+
+  useEffect(() => {
     const dashboardNotice = route?.params?.selectedNotice;
     if (dashboardNotice) {
       setSelectedNotice(dashboardNotice);
@@ -219,7 +315,7 @@ const AdminNoticeBoard = ({ navigation, route }) => {
       const data = await commentApi.getComments(noticeId);
       setComments(Array.isArray(data) ? data : []);
     } catch (err) {
-      // Silent fail
+      // Silent fail so modal still displays the notice body
     } finally {
       setCommentsLoading(false);
     }
@@ -235,7 +331,93 @@ const AdminNoticeBoard = ({ navigation, route }) => {
     }
   }, [selectedNotice, loadComments]);
 
+  const loadNoticeFeedback = useCallback(
+    async (noticeId) => {
+      if (!noticeId) return;
+      setFeedbackLoading(true);
+      try {
+        const res = await feedbackApi.getNoticeFeedbackList(noticeId, {
+          userId,
+          role: currentUser?.role,
+        });
+        const payload = res?.data && !Array.isArray(res.data) ? res.data : res;
+        const list = Array.isArray(payload)
+          ? payload
+          : Array.isArray(payload?.responses)
+            ? payload.responses
+            : Array.isArray(payload?.items)
+              ? payload.items
+              : Array.isArray(payload?.feedback)
+                ? payload.feedback
+                : Array.isArray(payload?.rows)
+                  ? payload.rows
+                  : Array.isArray(payload?.data)
+                    ? payload.data
+                    : [];
+
+        const computedAvg =
+          list.length > 0
+            ? list.reduce((sum, item) => sum + Number(item?.rating || 0), 0) / list.length
+            : 0;
+
+        const summaryTotal =
+          payload?.total ?? payload?.summary?.total ?? res?.total ?? list.length;
+        const summaryAvg =
+          payload?.average_rating ??
+          payload?.summary?.average_rating ??
+          res?.average_rating ??
+          Number(computedAvg.toFixed(1));
+
+        setFeedbackItems(list);
+        setFeedbackSummary({
+          total: summaryTotal,
+          average_rating: summaryAvg,
+        });
+      } catch (err) {
+        Alert.alert('Error', err?.message || 'Could not load feedback responses.');
+      } finally {
+        setFeedbackLoading(false);
+      }
+    },
+    [userId, currentUser?.role]
+  );
+
+  const openFeedbackModal = (notice) => {
+    if (!notice?.id) return;
+    setSelectedNotice(null);
+    setFeedbackNotice(notice);
+    setReviewingItem(null);
+    loadNoticeFeedback(notice.id);
+  };
+
+  const openReviewModal = (item) => {
+    setReviewingItem(item);
+    setReviewerRating(Number(item?.reviewer_rating) || 5);
+    setReviewerComment(item?.reviewer_comment || '');
+  };
+
+  const handleSubmitReview = async () => {
+    if (!feedbackNotice?.id || !reviewingItem?.id) return;
+    setSubmittingReview(true);
+    try {
+      await feedbackApi.submitReviewerReply(feedbackNotice.id, reviewingItem.id, {
+        reviewer_id: userId,
+        reviewer_role: currentUser?.role || 'admin',
+        reviewer_rating: reviewerRating,
+        reviewer_comment: reviewerComment.trim(),
+      });
+      await loadNoticeFeedback(feedbackNotice.id);
+      setReviewingItem(null);
+      Alert.alert('Review Saved', 'Your response has been sent to the student.');
+    } catch (err) {
+      Alert.alert('Error', err?.message || 'Could not save review.');
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
   const handlePickCommentImage = async () => {
+    if (commentsDisabled) return;
     try {
       const result = await launchImageLibrary({
         mediaType: 'photo',
@@ -255,6 +437,7 @@ const AdminNoticeBoard = ({ navigation, route }) => {
   };
 
   const handleAddComment = async () => {
+    if (commentsDisabled) return;
     const trimmed = commentText.trim();
     if ((!trimmed && !commentImage) || !selectedNotice || !userId) return;
     setPostingComment(true);
@@ -284,7 +467,7 @@ const AdminNoticeBoard = ({ navigation, route }) => {
         style: 'destructive',
         onPress: async () => {
           try {
-            await commentApi.deleteComment(comment.id, userId, currentUser.role);
+            await commentApi.deleteComment(comment.id, userId, currentUser?.role);
             setComments((prev) => prev.filter((c) => c.id !== comment.id));
           } catch (err) {
             Alert.alert('Error', err.message || 'Could not delete comment.');
@@ -294,7 +477,75 @@ const AdminNoticeBoard = ({ navigation, route }) => {
     ]);
   };
 
-  const canSubmitComment = (commentText.trim().length > 0 || !!commentImage) && !postingComment;
+  const canSubmitComment =
+    !commentsDisabled && (commentText.trim().length > 0 || !!commentImage) && !postingComment;
+
+  const handleEdit = (notice) => {
+    if (!notice?.id) return;
+    setSelectedNotice(null);
+    navigation.navigate('AdminPostNotice', { editNotice: notice });
+  };
+
+  const handleToggleComments = async (notice) => {
+    if (!notice?.id || togglingCommentsId) return;
+    const nextDisabled = !isCommentsDisabled(notice);
+    setTogglingCommentsId(notice.id);
+    try {
+      if (typeof noticeApi.toggleComments === 'function') {
+        await noticeApi.toggleComments(notice.id, nextDisabled);
+      } else if (typeof noticeApi.updateNotice === 'function') {
+        await noticeApi.updateNotice(notice.id, { comments_disabled: nextDisabled });
+      } else {
+        throw new Error('Comments API is not wired in noticeApi.js.');
+      }
+
+      setNotices((prev) =>
+        prev.map((n) => (n.id === notice.id ? { ...n, comments_disabled: nextDisabled } : n))
+      );
+      setSelectedNotice((prev) =>
+        prev && prev.id === notice.id ? { ...prev, comments_disabled: nextDisabled } : prev
+      );
+    } catch (err) {
+      Alert.alert('Error', err?.message || 'Could not update comment setting.');
+    } finally {
+      setTogglingCommentsId(null);
+    }
+  };
+
+  const handleTogglePin = async (notice) => {
+    if (!notice?.id || pinningId) return;
+    const nextPinned = !isPinnedNotice(notice);
+    setPinningId(notice.id);
+    try {
+      if (typeof noticeApi.togglePin === 'function') {
+        await noticeApi.togglePin(notice.id, nextPinned);
+      } else if (typeof noticeApi.updateNotice === 'function') {
+        await noticeApi.updateNotice(notice.id, { is_pinned: nextPinned });
+      } else {
+        throw new Error('Pin API is not wired in noticeApi.js.');
+      }
+
+      setNotices((prev) =>
+        prev.map((n) => (n.id === notice.id ? { ...n, is_pinned: nextPinned } : n))
+      );
+      setSelectedNotice((prev) =>
+        prev && prev.id === notice.id ? { ...prev, is_pinned: nextPinned } : prev
+      );
+      await loadNotices();
+    } catch (err) {
+      const isPinLimit =
+        nextPinned && (err?.status === 409 || err?.code === 'PIN_LIMIT_REACHED');
+      Alert.alert(
+        isPinLimit ? 'Pin Limit Reached (4/4)' : 'Error',
+        err?.message ||
+          (isPinLimit
+            ? 'Maximum of 4 pinned notices reached. Unpin one first.'
+            : 'Could not update pin status.')
+      );
+    } finally {
+      setPinningId(null);
+    }
+  };
 
   const handleDelete = (id) => {
     Alert.alert(
@@ -321,11 +572,17 @@ const AdminNoticeBoard = ({ navigation, route }) => {
 
   const renderItem = ({ item }) => {
     const cat = CATEGORY_COLORS[item.category] || { bg: COLORS.lightGreen, text: COLORS.accentGreen };
+    const pinned = isPinnedNotice(item);
+    const commentsOff = isCommentsDisabled(item);
+    const feedbackOn = isFeedbackEnabled(item);
+    const isPinBusy = pinningId === item.id;
+    const isCommentsBusy = togglingCommentsId === item.id;
+    const cardImgUri = getNoticeImageUrl(item.image_url);
 
     return (
       <TouchableOpacity
         activeOpacity={0.8}
-        style={styles.card}
+        style={[styles.card, pinned && styles.pinnedCard]}
         onPress={() => setSelectedNotice(item)}
       >
         <View style={styles.badgeRow}>
@@ -339,11 +596,11 @@ const AdminNoticeBoard = ({ navigation, route }) => {
           <Text style={styles.cardDate}>{formatDate(item.created_at)}</Text>
         </View>
 
-        {item.image_url ? (
+        {cardImgUri ? (
           <Image
-            source={{ uri: getNoticeImageUrl(item.image_url) }}
+            source={{ uri: cardImgUri }}
             style={styles.cardImage}
-            resizeMode="cover"
+            resizeMode="contain"
           />
         ) : null}
 
@@ -356,6 +613,51 @@ const AdminNoticeBoard = ({ navigation, route }) => {
         <View style={styles.actionRow}>
           <TouchableOpacity
             activeOpacity={0.8}
+            disabled={isPinBusy}
+            style={[styles.pinBtn, pinned && styles.pinBtnActive, isPinBusy && styles.btnDisabled]}
+            onPress={() => handleTogglePin(item)}
+          >
+            <Text style={[styles.pinBtnText, pinned && styles.pinBtnTextActive]}>
+              {isPinBusy ? '...' : pinned ? '📌 Unpin' : '📌 Pin'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={styles.editBtn}
+            onPress={() => handleEdit(item)}
+          >
+            <Text style={styles.editBtnText}>✏️ Edit</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.actionRowSecondary}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            disabled={isCommentsBusy}
+            style={[
+              styles.commentsToggleBtn,
+              commentsOff && styles.commentsToggleBtnOff,
+              isCommentsBusy && styles.btnDisabled,
+            ]}
+            onPress={() => handleToggleComments(item)}
+          >
+            <Text
+              style={[
+                styles.commentsToggleText,
+                commentsOff && styles.commentsToggleTextOff,
+              ]}
+            >
+              {isCommentsBusy
+                ? '...'
+                : commentsOff
+                  ? '🔓 Comments Off (Tap On)'
+                  : '💬 Comments On (Tap Off)'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
             style={styles.deleteBtn}
             onPress={() => handleDelete(item.id)}
           >
@@ -363,9 +665,21 @@ const AdminNoticeBoard = ({ navigation, route }) => {
             <Text style={styles.deleteBtnText}>Delete</Text>
           </TouchableOpacity>
         </View>
+
+        {feedbackOn ? (
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={styles.feedbackBtn}
+            onPress={() => openFeedbackModal(item)}
+          >
+            <Text style={styles.feedbackBtnText}>📝 View Feedback</Text>
+          </TouchableOpacity>
+        ) : null}
       </TouchableOpacity>
     );
   };
+
+  const modalImgUri = selectedNotice ? getNoticeImageUrl(selectedNotice.image_url) : null;
 
   return (
     <View style={styles.container}>
@@ -409,9 +723,16 @@ const AdminNoticeBoard = ({ navigation, route }) => {
         </View>
       </View>
 
-      <Text style={styles.resultCount}>
-        {loading ? 'Loading…' : `${notices.length} notice${notices.length !== 1 ? 's' : ''}`}
-      </Text>
+      <View style={styles.metaBar}>
+        <Text style={styles.resultCount}>
+          {loading ? 'Loading…' : `${notices.length} notice${notices.length !== 1 ? 's' : ''}`}
+        </Text>
+        <View style={[styles.pinCountPill, pinLimitReached && styles.pinCountPillFull]}>
+          <Text style={[styles.pinCountText, pinLimitReached && styles.pinCountTextFull]}>
+            📌 {pinnedCount}/{MAX_PINNED_NOTICES} Pinned
+          </Text>
+        </View>
+      </View>
 
       <FlatList
         data={notices}
@@ -458,9 +779,9 @@ const AdminNoticeBoard = ({ navigation, route }) => {
                     📅 Event / deadline: {formatDate(selectedNotice.notice_date)}
                   </Text>
                 ) : null}
-                {selectedNotice.image_url ? (
+                {modalImgUri ? (
                   <Image
-                    source={{ uri: getNoticeImageUrl(selectedNotice.image_url) }}
+                    source={{ uri: modalImgUri }}
                     style={styles.modalImage}
                     resizeMode="contain"
                   />
@@ -483,7 +804,9 @@ const AdminNoticeBoard = ({ navigation, route }) => {
                   {commentsLoading ? (
                     <Text style={styles.commentsEmpty}>Loading comments…</Text>
                   ) : comments.length === 0 ? (
-                    <Text style={styles.commentsEmpty}>No comments yet.</Text>
+                    <Text style={styles.commentsEmpty}>
+                      {commentsDisabled ? 'No comments on this notice.' : 'No comments yet.'}
+                    </Text>
                   ) : (
                     comments.map((c) => (
                       <View key={c.id} style={styles.commentRow}>
@@ -510,7 +833,7 @@ const AdminNoticeBoard = ({ navigation, route }) => {
                             <Image
                               source={{ uri: getNoticeImageUrl(c.image_url) }}
                               style={styles.commentImage}
-                              resizeMode="cover"
+                              resizeMode="contain"
                             />
                           ) : null}
                         </View>
@@ -527,51 +850,96 @@ const AdminNoticeBoard = ({ navigation, route }) => {
                   )}
                 </ScrollView>
 
-                {commentImage ? (
-                  <View style={styles.commentPreviewRow}>
-                    <Image
-                      source={{ uri: commentImage.uri }}
-                      style={styles.commentPreviewThumb}
-                      resizeMode="cover"
-                    />
-                    <Text style={styles.commentPreviewLabel} numberOfLines={1}>
-                      {commentImage.fileName || 'Attached image'}
+                {commentsDisabled ? (
+                  <View style={styles.commentsDisabledBanner}>
+                    <Text style={styles.commentsDisabledIcon}>🔒</Text>
+                    <Text style={styles.commentsDisabledText}>
+                      Comments are disabled for this notice.
                     </Text>
-                    <TouchableOpacity
-                      onPress={() => setCommentImage(null)}
-                      style={styles.removePreviewBtn}
-                    >
-                      <Text style={styles.removePreviewText}>✕</Text>
-                    </TouchableOpacity>
                   </View>
+                ) : (
+                  <>
+                    {commentImage ? (
+                      <View style={styles.commentPreviewRow}>
+                        <Image
+                          source={{ uri: commentImage.uri }}
+                          style={styles.commentPreviewThumb}
+                          resizeMode="contain"
+                        />
+                        <Text style={styles.commentPreviewLabel} numberOfLines={1}>
+                          {commentImage.fileName || 'Attached image'}
+                        </Text>
+                        <TouchableOpacity
+                          onPress={() => setCommentImage(null)}
+                          style={styles.removePreviewBtn}
+                        >
+                          <Text style={styles.removePreviewText}>✕</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : null}
+
+                    <View style={styles.commentInputRow}>
+                      <TouchableOpacity
+                        activeOpacity={0.75}
+                        style={styles.commentAttachBtn}
+                        onPress={handlePickCommentImage}
+                        disabled={postingComment}
+                      >
+                        <Text style={styles.commentAttachIcon}>🖼</Text>
+                      </TouchableOpacity>
+
+                      <TextInput
+                        style={styles.commentInput}
+                        placeholder="Write a comment..."
+                        placeholderTextColor={COLORS.placeholder}
+                        value={commentText}
+                        onChangeText={setCommentText}
+                        multiline
+                      />
+
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        style={[
+                          styles.commentSendBtn,
+                          !canSubmitComment && styles.commentSendBtnDisabled,
+                        ]}
+                        onPress={handleAddComment}
+                        disabled={!canSubmitComment}
+                      >
+                        <Text style={styles.commentSendText}>{postingComment ? '...' : 'Send'}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </>
+                )}
+
+                {isFeedbackEnabled(selectedNotice) ? (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    style={styles.feedbackBtn}
+                    onPress={() => openFeedbackModal(selectedNotice)}
+                  >
+                    <Text style={styles.feedbackBtnText}>📝 View Feedback</Text>
+                  </TouchableOpacity>
                 ) : null}
 
-                <View style={styles.commentInputRow}>
+                <View style={styles.modalActions}>
                   <TouchableOpacity
-                    activeOpacity={0.75}
-                    style={styles.commentAttachBtn}
-                    onPress={handlePickCommentImage}
-                    disabled={postingComment}
+                    activeOpacity={0.8}
+                    style={styles.modalEditBtn}
+                    onPress={() => handleEdit(selectedNotice)}
                   >
-                    <Text style={styles.commentAttachIcon}>🖼</Text>
+                    <Text style={styles.modalEditText}>✏️ Edit</Text>
                   </TouchableOpacity>
-
-                  <TextInput
-                    style={styles.commentInput}
-                    placeholder="Write a comment..."
-                    placeholderTextColor={COLORS.placeholder}
-                    value={commentText}
-                    onChangeText={setCommentText}
-                    multiline
-                  />
 
                   <TouchableOpacity
                     activeOpacity={0.8}
-                    style={[styles.commentSendBtn, !canSubmitComment && styles.commentSendBtnDisabled]}
-                    onPress={handleAddComment}
-                    disabled={!canSubmitComment}
+                    disabled={togglingCommentsId === selectedNotice.id}
+                    style={styles.modalCommentsBtn}
+                    onPress={() => handleToggleComments(selectedNotice)}
                   >
-                    <Text style={styles.commentSendText}>{postingComment ? '...' : 'Send'}</Text>
+                    <Text style={styles.modalCommentsText}>
+                      {commentsDisabled ? '🔓 Comments On' : '🔒 Comments Off'}
+                    </Text>
                   </TouchableOpacity>
                 </View>
 
@@ -597,6 +965,212 @@ const AdminNoticeBoard = ({ navigation, route }) => {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      {/* Feedback Summary & Student Responses Modal */}
+      <Modal
+        visible={!!feedbackNotice}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          setFeedbackNotice(null);
+          setReviewingItem(null);
+        }}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+            <View style={styles.modalHandle} />
+            <Text style={styles.modalTitle}>📝 Feedback Responses</Text>
+            {feedbackNotice ? (
+              <Text style={styles.feedbackSubtitle} numberOfLines={2}>
+                {feedbackNotice.title}
+              </Text>
+            ) : null}
+
+            <View style={styles.summaryRow}>
+              <View style={styles.summaryCard}>
+                <Text style={styles.summaryValue}>{feedbackSummary.total}</Text>
+                <Text style={styles.summaryLabel}>Responses</Text>
+              </View>
+              <View style={styles.summaryCard}>
+                <Text style={styles.summaryValue}>
+                  {Number(feedbackSummary.average_rating || 0).toFixed(1)} / 5
+                </Text>
+                <Text style={styles.summaryLabel}>Avg Rating</Text>
+              </View>
+            </View>
+
+            <Text style={styles.studentsListHeading}>
+              Students Who Submitted ({feedbackItems.length})
+            </Text>
+
+            <ScrollView style={styles.feedbackScroll} showsVerticalScrollIndicator={false}>
+              {feedbackLoading ? (
+                <Text style={styles.commentsEmpty}>Loading feedback…</Text>
+              ) : feedbackItems.length === 0 ? (
+                <Text style={styles.commentsEmpty}>
+                  {Number(feedbackSummary.total || 0) > 0
+                    ? 'Summary count is available, but no student records were returned by the API.'
+                    : 'No feedback submitted yet.'}
+                </Text>
+              ) : (
+                feedbackItems.map((item, idx) => {
+                  const studentLabel =
+                    item.student_name ||
+                    item.name ||
+                    item.full_name ||
+                    (item.student_id ? `Student #${item.student_id}` : `Student ${idx + 1}`);
+                  const studentMeta = [item.arid_no, item.department, item.semester]
+                    .filter(Boolean)
+                    .join(' · ');
+                  const hasReview =
+                    (item.reviewer_rating !== null && item.reviewer_rating !== undefined) ||
+                    Boolean(item.reviewer_comment);
+
+                  return (
+                    <View key={item.id ?? `${studentLabel}-${idx}`} style={styles.feedbackItemCard}>
+                      <View style={styles.feedbackItemTop}>
+                        <View style={styles.studentInfoCol}>
+                          <Text style={styles.studentName}>{studentLabel}</Text>
+                          {studentMeta ? (
+                            <Text style={styles.studentMeta}>{studentMeta}</Text>
+                          ) : null}
+                        </View>
+                        <View style={styles.actionTag}>
+                          <Text style={styles.actionTagText}>
+                            {item.button_label || 'Submitted'}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <Text style={styles.ratingText}>
+                        Rating: {'★'.repeat(Number(item.rating || 0))}
+                        {'☆'.repeat(Math.max(0, 5 - Number(item.rating || 0)))} ({item.rating}/5)
+                      </Text>
+
+                      {Array.isArray(item.answers) && item.answers.length > 0 && (
+                        <View style={styles.answersBox}>
+                          {item.answers.map((ans, ansIdx) => {
+                            const q = typeof ans === 'object' ? ans?.question : `Q${ansIdx + 1}`;
+                            const a = typeof ans === 'object' ? ans?.answer : String(ans || '');
+                            return (
+                              <View key={ansIdx} style={styles.answerRow}>
+                                <Text style={styles.answerQ}>{q}</Text>
+                                <Text style={styles.answerA}>{a || '—'}</Text>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      )}
+
+                      {hasReview ? (
+                        <View style={styles.posterReviewBox}>
+                          <Text style={styles.posterReviewLabel}>
+                            Your Review ({item.reviewer_rating ?? '—'}/5)
+                          </Text>
+                          {item.reviewer_comment ? (
+                            <Text style={styles.posterReviewText}>{item.reviewer_comment}</Text>
+                          ) : null}
+                        </View>
+                      ) : null}
+
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        style={styles.replyBtn}
+                        onPress={() => openReviewModal(item)}
+                      >
+                        <Text style={styles.replyBtnText}>
+                          {hasReview ? '✏️ Edit Review' : '💬 Reply / Review'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+
+            <TouchableOpacity
+              activeOpacity={0.8}
+              style={styles.modalCloseBtnFull}
+              onPress={() => {
+                setFeedbackNotice(null);
+                setReviewingItem(null);
+              }}
+            >
+              <Text style={styles.modalCloseText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Poster Reply / Review Modal */}
+      <Modal
+        visible={!!reviewingItem}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReviewingItem(null)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.reviewModalOverlay}
+        >
+          <View style={styles.reviewModalCard}>
+            <Text style={styles.modalTitle}>Review Student Feedback</Text>
+            <Text style={styles.feedbackSubtitle}>
+              {reviewingItem?.student_name || reviewingItem?.name || 'Student'}
+            </Text>
+
+            <Text style={styles.reviewLabel}>Reviewer Rating (1–5)</Text>
+            <View style={styles.ratingPickerRow}>
+              {[1, 2, 3, 4, 5].map((star) => {
+                const active = reviewerRating >= star;
+                return (
+                  <TouchableOpacity
+                    key={star}
+                    activeOpacity={0.75}
+                    onPress={() => setReviewerRating(star)}
+                    style={[styles.starChip, active && styles.starChipActive]}
+                  >
+                    <Text style={[styles.starChipText, active && styles.starChipTextActive]}>
+                      ★
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.reviewLabel}>Reply / Review Comment</Text>
+            <TextInput
+              style={styles.reviewInput}
+              placeholder="Write a review or follow-up note..."
+              placeholderTextColor={COLORS.placeholder}
+              value={reviewerComment}
+              onChangeText={setReviewerComment}
+              multiline
+            />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                style={styles.modalCloseBtn}
+                onPress={() => setReviewingItem(null)}
+                disabled={submittingReview}
+              >
+                <Text style={styles.modalCloseText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                style={[styles.saveReviewBtn, submittingReview && styles.btnDisabled]}
+                onPress={handleSubmitReview}
+                disabled={submittingReview}
+              >
+                <Text style={styles.saveReviewText}>
+                  {submittingReview ? 'Saving…' : 'Save Review'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 };
@@ -614,27 +1188,126 @@ const styles = StyleSheet.create({
   searchIcon: { fontSize: 15 },
   searchInput: { flex: 1, fontSize: 14, color: COLORS.textPrimary, paddingVertical: 0 },
   clearBtn: { fontSize: 14, color: COLORS.textSubtitle, paddingHorizontal: 4, fontWeight: '700' },
-  resultCount: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 4, fontSize: 11, color: COLORS.textSubtitle, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
+  metaBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
+  resultCount: {
+    fontSize: 11,
+    color: COLORS.textSubtitle,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  pinCountPill: {
+    backgroundColor: '#fff8e1',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#ffe082',
+  },
+  pinCountPillFull: {
+    backgroundColor: '#fff3e0',
+    borderColor: '#e65100',
+  },
+  pinCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#bf360c',
+  },
+  pinCountTextFull: {
+    color: '#e65100',
+    fontWeight: '800',
+  },
   listContent: { paddingHorizontal: 16, paddingTop: 8 },
   listSeparator: { height: 12 },
   card: { backgroundColor: COLORS.white, borderRadius: 16, padding: 16, elevation: 2 },
+  pinnedCard: { borderLeftWidth: 4, borderLeftColor: '#e65100' },
   badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10, flexWrap: 'wrap' },
   modalBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   officialBadge: { alignSelf: 'flex-start', backgroundColor: COLORS.lightGreen, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20 },
   officialText: { fontSize: 10, fontWeight: '800', color: COLORS.accentGreen, letterSpacing: 0.5 },
+  pinnedBadge: { backgroundColor: '#fff3e0', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20 },
+  pinnedBadgeText: { fontSize: 10, fontWeight: '800', color: '#e65100', letterSpacing: 0.4 },
   alumniBadge: { backgroundColor: '#ede7f6', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20 },
   alumniBadgeText: { fontSize: 10, fontWeight: '800', color: '#4527a0', letterSpacing: 0.4 },
+  commentsOffBadge: { backgroundColor: COLORS.cardFill, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20 },
+  commentsOffBadgeText: { fontSize: 10, fontWeight: '800', color: COLORS.textSubtitle, letterSpacing: 0.3 },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
-  cardImage: { width: '100%', height: 150, borderRadius: 12, marginTop: 4, marginBottom: 10, backgroundColor: COLORS.cardFill },
+  cardImage: {
+    width: '100%',
+    height: 210,
+    borderRadius: 12,
+    marginTop: 4,
+    marginBottom: 10,
+    backgroundColor: COLORS.cardFill,
+  },
   tag: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20 },
   tagText: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4 },
   cardDate: { fontSize: 12, color: COLORS.textSubtitle, marginBottom: 2 },
   cardTitle: { fontSize: 15, fontWeight: '700', color: COLORS.textPrimary, marginBottom: 4, lineHeight: 21 },
   cardAudience: { fontSize: 12, color: COLORS.textSubtitle, marginTop: 2, marginBottom: 12, lineHeight: 17 },
   actionRow: { flexDirection: 'row', gap: 10 },
+  actionRowSecondary: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  pinBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#fff8e1',
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#ffe082',
+  },
+  pinBtnActive: { backgroundColor: '#fff3e0', borderColor: '#e65100' },
+  pinBtnText: { fontSize: 13, fontWeight: '700', color: '#bf360c' },
+  pinBtnTextActive: { color: '#e65100' },
+  editBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#e3f2fd',
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#90caf9',
+  },
+  editBtnText: { fontSize: 13, fontWeight: '700', color: '#1565c0' },
+  commentsToggleBtn: {
+    flex: 1.4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.lightGreen,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+  },
+  commentsToggleBtnOff: { backgroundColor: COLORS.cardFill },
+  commentsToggleText: { fontSize: 12, fontWeight: '700', color: COLORS.accentGreen },
+  commentsToggleTextOff: { color: COLORS.textSubtitle },
+  btnDisabled: { opacity: 0.5 },
   deleteBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#fff0f0', paddingVertical: 9, borderRadius: 12 },
   deleteIcon: { fontSize: 13 },
   deleteBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.errorRed },
+  feedbackBtn: {
+    marginTop: 8,
+    backgroundColor: '#e8f5e9',
+    borderWidth: 1,
+    borderColor: '#a5d6a7',
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  feedbackBtnText: { fontSize: 13, fontWeight: '700', color: '#1d7837' },
   emptyBox: { alignItems: 'center', paddingVertical: 56 },
   emptyEmoji: { fontSize: 38, marginBottom: 10 },
   emptyText: { fontSize: 14, color: COLORS.textSubtitle, fontWeight: '600' },
@@ -643,7 +1316,14 @@ const styles = StyleSheet.create({
   modalHandle: { width: 38, height: 4, backgroundColor: COLORS.cardFill, borderRadius: 2, alignSelf: 'center', marginBottom: 16 },
   modalTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8 },
   modalTitle: { fontSize: 18, fontWeight: '800', color: COLORS.textPrimary, lineHeight: 25, marginBottom: 4 },
-  modalImage: { width: '100%', height: 210, borderRadius: 12, marginVertical: 10, backgroundColor: COLORS.cardFill },
+  feedbackSubtitle: { fontSize: 12, color: COLORS.textSubtitle, marginBottom: 10 },
+  modalImage: {
+    width: '100%',
+    height: 260,
+    borderRadius: 12,
+    marginVertical: 10,
+    backgroundColor: COLORS.cardFill,
+  },
   modalScroll: { maxHeight: 280 },
   modalAudience: { fontSize: 12, color: COLORS.textSubtitle, marginTop: 4, marginBottom: 12, lineHeight: 18 },
   divider: { height: 1, backgroundColor: COLORS.cardFill, marginBottom: 12 },
@@ -662,11 +1342,24 @@ const styles = StyleSheet.create({
   adminBadgeText: { fontSize: 9, fontWeight: '800', color: COLORS.accentGreen },
   commentTime: { fontSize: 11, color: COLORS.placeholder },
   commentText: { fontSize: 13, color: COLORS.textPrimary, lineHeight: 19 },
-  commentImage: { width: '100%', height: 150, borderRadius: 10, marginTop: 6, backgroundColor: COLORS.cardFill },
+  commentImage: { width: '100%', height: 180, borderRadius: 10, marginTop: 6, backgroundColor: COLORS.cardFill },
   commentDeleteBtn: { padding: 4 },
   commentDeleteIcon: { fontSize: 14 },
+  commentsDisabledBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 13,
+    backgroundColor: COLORS.cardFill,
+  },
+  commentsDisabledIcon: { fontSize: 14 },
+  commentsDisabledText: { fontSize: 13, fontWeight: '600', color: COLORS.textSubtitle },
   commentPreviewRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.cardFill, borderRadius: 12, padding: 8, marginTop: 8 },
-  commentPreviewThumb: { width: 40, height: 40, borderRadius: 8 },
+  commentPreviewThumb: { width: 48, height: 48, borderRadius: 8, backgroundColor: COLORS.white },
   commentPreviewLabel: { flex: 1, fontSize: 12, color: COLORS.textPrimary, fontWeight: '600' },
   removePreviewBtn: { paddingHorizontal: 6, paddingVertical: 2 },
   removePreviewText: { fontSize: 14, color: COLORS.errorRed, fontWeight: '700' },
@@ -678,10 +1371,114 @@ const styles = StyleSheet.create({
   commentSendBtnDisabled: { opacity: 0.45 },
   commentSendText: { color: COLORS.white, fontWeight: '700', fontSize: 13 },
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  modalEditBtn: { flex: 1, backgroundColor: '#e3f2fd', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  modalEditText: { color: '#1565c0', fontWeight: '700', fontSize: 13 },
+  modalCommentsBtn: { flex: 1, backgroundColor: COLORS.lightGreen, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  modalCommentsText: { color: COLORS.accentGreen, fontWeight: '700', fontSize: 13 },
   modalCloseBtn: { flex: 1, backgroundColor: COLORS.cardFill, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  modalCloseBtnFull: { backgroundColor: COLORS.cardFill, borderRadius: 12, paddingVertical: 12, alignItems: 'center', marginTop: 10 },
   modalCloseText: { color: COLORS.textSubtitle, fontWeight: '700', fontSize: 13 },
   modalDeleteBtn: { flex: 1, backgroundColor: '#fff0f0', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
   modalDeleteText: { color: COLORS.errorRed, fontWeight: '700', fontSize: 13 },
+  summaryRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
+  summaryCard: {
+    flex: 1,
+    backgroundColor: COLORS.cardFill,
+    borderRadius: 14,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  summaryValue: { fontSize: 18, fontWeight: '800', color: COLORS.primaryGreen },
+  summaryLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textSubtitle, marginTop: 2 },
+  studentsListHeading: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.textSubtitle,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: 8,
+  },
+  feedbackScroll: { maxHeight: 380 },
+  feedbackItemCard: {
+    backgroundColor: COLORS.background,
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 10,
+  },
+  feedbackItemTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
+    marginBottom: 4,
+  },
+  studentInfoCol: { flex: 1 },
+  studentName: { fontSize: 14, fontWeight: '800', color: COLORS.textPrimary },
+  studentMeta: { fontSize: 11, color: COLORS.textSubtitle, marginTop: 1 },
+  actionTag: { backgroundColor: COLORS.lightGreen, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10 },
+  actionTagText: { fontSize: 11, fontWeight: '700', color: COLORS.accentGreen },
+  ratingText: { fontSize: 12, fontWeight: '700', color: '#e65100', marginBottom: 6 },
+  answersBox: { gap: 4, marginBottom: 6 },
+  answerRow: { backgroundColor: COLORS.white, borderRadius: 8, padding: 8 },
+  answerQ: { fontSize: 11, fontWeight: '700', color: COLORS.textSubtitle },
+  answerA: { fontSize: 12, color: COLORS.textPrimary, marginTop: 2 },
+  posterReviewBox: {
+    backgroundColor: '#e8f5e9',
+    borderRadius: 8,
+    padding: 8,
+    borderLeftWidth: 3,
+    borderLeftColor: COLORS.primaryGreen,
+    marginBottom: 8,
+  },
+  posterReviewLabel: { fontSize: 11, fontWeight: '800', color: '#1d7837' },
+  posterReviewText: { fontSize: 12, color: COLORS.textPrimary, marginTop: 2 },
+  replyBtn: {
+    backgroundColor: COLORS.primaryGreen,
+    borderRadius: 10,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  replyBtnText: { color: COLORS.white, fontWeight: '700', fontSize: 12 },
+  reviewModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.52)',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  reviewModalCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: 20,
+    padding: 18,
+  },
+  reviewLabel: { fontSize: 12, fontWeight: '700', color: COLORS.textSubtitle, marginBottom: 6 },
+  ratingPickerRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  starChip: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: COLORS.cardFill,
+    alignItems: 'center',
+  },
+  starChipActive: { backgroundColor: '#fff3e0', borderWidth: 1.5, borderColor: '#e65100' },
+  starChipText: { fontSize: 18, color: COLORS.textSubtitle },
+  starChipTextActive: { color: '#e65100' },
+  reviewInput: {
+    backgroundColor: COLORS.cardFill,
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+    minHeight: 84,
+    textAlignVertical: 'top',
+  },
+  saveReviewBtn: {
+    flex: 1,
+    backgroundColor: COLORS.primaryGreen,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  saveReviewText: { color: COLORS.white, fontWeight: '700', fontSize: 13 },
 });
 
 export default AdminNoticeBoard;

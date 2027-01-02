@@ -5,9 +5,20 @@
 // DATA OUT: commentApi.addComment(...) -> saves new comment with teacher's userId
 //           navigation.navigate('TeacherPostNotice') -> opens Post Notice form
 
-// useState = the screen's memory, useEffect = run code when something happens
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, Image, TouchableOpacity, Modal, ScrollView, TextInput, Alert } from 'react-native';
+// useCallback = keep async fetchers stable across renders; useEffect = run side effects on mount/change
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  Image,
+  TouchableOpacity,
+  Modal,
+  ScrollView,
+  TextInput,
+  Alert,
+} from 'react-native';
 import { COLORS } from '../../theme';                         // app colours
 import { useAuth } from '../../context/AuthContext';          // who is logged in
 import * as noticeApi from '../../api/noticeApi';             // notice functions
@@ -15,6 +26,16 @@ import * as commentApi from '../../api/commentApi';           // comment functio
 import { getNoticeImageUrl } from '../../utils/noticeImages'; // builds the image address
 
 const FILTERS = ['All', 'Academic', 'Facility', 'Event', 'Update']; // the filter buttons
+
+const isCommentsDisabled = (notice) => {
+  const val = notice?.comments_disabled;
+  return val === true || val === 1 || val === '1';
+};
+
+const isPinnedNotice = (notice) => {
+  const val = notice?.is_pinned;
+  return val === true || val === 1 || val === '1';
+};
 
 // navigation comes from TeacherNavigator (needed for + Post button and auto-refresh on return)
 const TeacherNoticeBoard = ({ navigation }) => {
@@ -24,6 +45,7 @@ const TeacherNoticeBoard = ({ navigation }) => {
   const [selectedNotice, setSelectedNotice] = useState(null); // tapped notice (null = popup closed)
   const [comments, setComments] = useState([]);               // comments of the open notice
   const [commentText, setCommentText] = useState('');         // what the teacher is typing
+  const [postingComment, setPostingComment] = useState(false); // disables Send while saving
   const [search, setSearch] = useState('');                   // text in the search box
   const [category, setCategory] = useState('All');            // chosen filter
 
@@ -31,16 +53,20 @@ const TeacherNoticeBoard = ({ navigation }) => {
   const { session } = useAuth();
   const userId = session?.user?.id;
 
+  const commentsDisabled = isCommentsDisabled(selectedNotice);
+  const selectedPinned = isPinnedNotice(selectedNotice);
+
   // Gets ALL active notices: noticeApi.js -> backend -> SQL NOTICES table
-  // (no student/alumni filters passed, so backend returns every active notice)
-  const loadNotices = async () => {
+  // (no student/alumni/CGPA filters passed, so backend returns every active notice)
+  const loadNotices = useCallback(async () => {
     try {
       const data = await noticeApi.getAllNotices(); // wait for the answer
-      setNotices(data);                             // save them, so the cards appear
+      setNotices(Array.isArray(data) ? data : []);  // save them, so the cards appear
+      setError('');
     } catch (err) {
       setError(err.message || 'Could not load notices.');
     }
-  };
+  }, []);
 
   // Runs when the teacher pulls the list down
   const onRefresh = async () => {
@@ -50,10 +76,10 @@ const TeacherNoticeBoard = ({ navigation }) => {
     setRefreshing(false);
   };
 
-  // [] = run only once, when the screen first opens
+  // Run once when the screen first mounts
   useEffect(() => {
     loadNotices();
-  }, []);
+  }, [loadNotices]);
 
   // Reloads notices whenever the teacher comes back to this tab (e.g. after posting a notice)
   useEffect(() => {
@@ -61,29 +87,44 @@ const TeacherNoticeBoard = ({ navigation }) => {
       loadNotices();
     });
     return unsubscribe;
-  }, [navigation]);
+  }, [navigation, loadNotices]);
 
   // Runs when a notice is opened or closed (loads comments from backend)
   useEffect(() => {
+    let active = true;
     setComments([]);    // remove the previous notice's comments
     setCommentText('');
-    if (selectedNotice) {
-      commentApi.getComments(selectedNotice.id)
-        .then(setComments) // save the list that comes back
-        .catch((err) => Alert.alert('Error', err.message || 'Could not load comments.'));
+
+    if (selectedNotice?.id) {
+      commentApi
+        .getComments(selectedNotice.id)
+        .then((data) => {
+          if (active) setComments(Array.isArray(data) ? data : []); // save the list that comes back
+        })
+        .catch((err) => {
+          if (active) Alert.alert('Error', err.message || 'Could not load comments.');
+        });
     }
+
+    return () => {
+      active = false; // ignore late responses if the modal closes mid-request
+    };
   }, [selectedNotice]);
 
   // Runs when Send is tapped -> GOES TO commentApi.addComment -> backend -> SQL NOTICE_COMMENTS
   const handleAddComment = async () => {
+    if (commentsDisabled) return;
     const text = commentText.trim(); // remove extra spaces
-    if (!text) return;               // don't send an empty comment
+    if (!text || !selectedNotice?.id || !userId || postingComment) return;
+    setPostingComment(true);
     try {
       const newComment = await commentApi.addComment(selectedNotice.id, userId, text, null); // null = no image
       setComments((old) => [...old, newComment]); // show it at the bottom
       setCommentText('');                         // clear the box
     } catch (err) {
       Alert.alert('Error', err.message || 'Could not post comment.');
+    } finally {
+      setPostingComment(false);
     }
   };
 
@@ -94,28 +135,53 @@ const TeacherNoticeBoard = ({ navigation }) => {
       (n.title || '').toLowerCase().includes(search.trim().toLowerCase())
   );
 
+  const canSendComment = !commentsDisabled && !postingComment && commentText.trim().length > 0;
+
   // Draws ONE card. Tapping it opens the popup
-  const renderNotice = ({ item }) => (
-    <TouchableOpacity style={styles.card} onPress={() => setSelectedNotice(item)}>
-      <Text style={styles.category}>{item.category}</Text>
-      <Text style={styles.title}>{item.title}</Text>
+  const renderNotice = ({ item }) => {
+    const commentsOff = isCommentsDisabled(item);
+    const pinned = isPinnedNotice(item);
 
-      {item.image_url ? (
-        <Image
-          source={{ uri: getNoticeImageUrl(item.image_url) }}
-          style={styles.cardImage}
-          resizeMode="cover"
-        />
-      ) : null}
+    return (
+      <TouchableOpacity
+        style={[styles.card, pinned && styles.pinnedCard]}
+        onPress={() => setSelectedNotice(item)}
+      >
+        <View style={styles.cardMetaRow}>
+          <View style={styles.badgeGroup}>
+            <Text style={styles.category}>{item.category}</Text>
+            {pinned ? (
+              <View style={styles.pinnedBadge}>
+                <Text style={styles.pinnedBadgeText}>📌 PINNED</Text>
+              </View>
+            ) : null}
+          </View>
+          {commentsOff ? (
+            <View style={styles.commentsOffBadge}>
+              <Text style={styles.commentsOffBadgeText}>🔒 Comments Off</Text>
+            </View>
+          ) : null}
+        </View>
+        <Text style={styles.title}>{item.title}</Text>
 
-      <Text style={styles.description} numberOfLines={2}>
-        {item.description || 'No description.'}
-      </Text>
-      <Text style={styles.footer}>
-        Posted by {item.posted_by_name} · {new Date(item.created_at).toDateString()}
-      </Text>
-    </TouchableOpacity>
-  );
+        {item.image_url ? (
+          <Image
+            source={{ uri: getNoticeImageUrl(item.image_url) }}
+            style={styles.cardImage}
+            resizeMode="cover"
+          />
+        ) : null}
+
+        <Text style={styles.description} numberOfLines={2}>
+          {item.description || 'No description.'}
+        </Text>
+        <Text style={styles.footer}>
+          Posted by {item.posted_by_name || 'Staff'} ·{' '}
+          {item.created_at ? new Date(item.created_at).toDateString() : ''}
+        </Text>
+      </TouchableOpacity>
+    );
+  };
 
   return (
     <View style={styles.container}>
@@ -135,6 +201,7 @@ const TeacherNoticeBoard = ({ navigation }) => {
         <TextInput
           style={styles.input}
           placeholder="Search by title..."
+          placeholderTextColor={COLORS.placeholder}
           value={search}
           onChangeText={setSearch}
         />
@@ -172,7 +239,21 @@ const TeacherNoticeBoard = ({ navigation }) => {
         <View style={styles.overlay}>
           <View style={styles.popup}>
             <ScrollView>
-              <Text style={styles.category}>{selectedNotice?.category}</Text>
+              <View style={styles.cardMetaRow}>
+                <View style={styles.badgeGroup}>
+                  <Text style={styles.category}>{selectedNotice?.category}</Text>
+                  {selectedPinned ? (
+                    <View style={styles.pinnedBadge}>
+                      <Text style={styles.pinnedBadgeText}>📌 PINNED</Text>
+                    </View>
+                  ) : null}
+                </View>
+                {commentsDisabled ? (
+                  <View style={styles.commentsOffBadge}>
+                    <Text style={styles.commentsOffBadgeText}>🔒 Comments Off</Text>
+                  </View>
+                ) : null}
+              </View>
               <Text style={styles.title}>{selectedNotice?.title}</Text>
 
               {selectedNotice?.image_url ? (
@@ -196,15 +277,31 @@ const TeacherNoticeBoard = ({ navigation }) => {
               ))}
             </ScrollView>
 
-            <TextInput
-              style={styles.input}
-              placeholder="Write a comment..."
-              value={commentText}
-              onChangeText={setCommentText}
-            />
-            <TouchableOpacity style={styles.sendBtn} onPress={handleAddComment}>
-              <Text style={styles.sendText}>Send</Text>
-            </TouchableOpacity>
+            {commentsDisabled ? (
+              <View style={styles.commentsDisabledBanner}>
+                <Text style={styles.commentsDisabledText}>
+                  🔒 Comments are disabled for this notice.
+                </Text>
+              </View>
+            ) : (
+              <>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Write a comment..."
+                  placeholderTextColor={COLORS.placeholder}
+                  value={commentText}
+                  onChangeText={setCommentText}
+                />
+                <TouchableOpacity
+                  style={[styles.sendBtn, !canSendComment && styles.sendBtnDisabled]}
+                  onPress={handleAddComment}
+                  disabled={!canSendComment}
+                >
+                  <Text style={styles.sendText}>{postingComment ? 'Sending...' : 'Send'}</Text>
+                </TouchableOpacity>
+              </>
+            )}
+
             <TouchableOpacity style={styles.closeBtn} onPress={() => setSelectedNotice(null)}>
               <Text style={styles.closeText}>Close</Text>
             </TouchableOpacity>
@@ -228,7 +325,14 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 13, color: COLORS.textSubtitle },
   list: { padding: 16 },
   card: { backgroundColor: COLORS.white, borderRadius: 14, padding: 14, marginBottom: 10, elevation: 2 },
-  category: { fontSize: 11, fontWeight: '700', color: COLORS.accentGreen, marginBottom: 4 },
+  pinnedCard: { borderLeftWidth: 4, borderLeftColor: '#e65100' },
+  cardMetaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 },
+  badgeGroup: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  category: { fontSize: 11, fontWeight: '700', color: COLORS.accentGreen },
+  pinnedBadge: { backgroundColor: '#fff3e0', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12 },
+  pinnedBadgeText: { fontSize: 10, fontWeight: '800', color: '#e65100' },
+  commentsOffBadge: { backgroundColor: COLORS.cardFill, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12 },
+  commentsOffBadgeText: { fontSize: 10, fontWeight: '700', color: COLORS.textSubtitle },
   title: { fontSize: 15, fontWeight: '800', color: COLORS.textPrimary, marginBottom: 4 },
   cardImage: { width: '100%', height: 148, borderRadius: 12, marginVertical: 8, backgroundColor: COLORS.cardFill },
   description: { fontSize: 13, color: COLORS.textSubtitle },
@@ -240,8 +344,18 @@ const styles = StyleSheet.create({
   commentsTitle: { fontSize: 14, fontWeight: '800', color: COLORS.textPrimary, marginTop: 16, marginBottom: 8 },
   comment: { backgroundColor: COLORS.cardFill, borderRadius: 10, padding: 10, marginBottom: 8 },
   commentName: { fontSize: 13, fontWeight: '700', color: COLORS.textPrimary },
+  commentsDisabledBanner: {
+    backgroundColor: COLORS.cardFill,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginTop: 12,
+    alignItems: 'center',
+  },
+  commentsDisabledText: { fontSize: 13, fontWeight: '600', color: COLORS.textSubtitle },
   input: { backgroundColor: COLORS.cardFill, borderRadius: 12, padding: 10, marginTop: 10, color: COLORS.textPrimary },
   sendBtn: { backgroundColor: COLORS.accentGreen, borderRadius: 50, padding: 12, alignItems: 'center', marginTop: 8 },
+  sendBtnDisabled: { opacity: 0.45 },
   sendText: { color: COLORS.white, fontWeight: '700' },
   closeBtn: { backgroundColor: COLORS.cardFill, borderRadius: 50, padding: 12, alignItems: 'center', marginTop: 12 },
   closeText: { fontWeight: '700', color: COLORS.textSubtitle },

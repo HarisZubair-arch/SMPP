@@ -36,6 +36,33 @@ function formatDeadline(closesAt) {
   return `Closes: ${d.toLocaleString()}`;
 }
 
+function parseJsonList(val) {
+  if (!val) return [];
+  if (Array.isArray(val)) return val;
+  try {
+    const parsed = JSON.parse(val);
+    return Array.isArray(parsed) ? parsed : [String(val)];
+  } catch {
+    return String(val).trim() ? [String(val).trim()] : [];
+  }
+}
+
+// Formats a CGPA range consistently with AdminNoticeBoard.js (0 / 0.00 safe)
+function formatCgpaRange(minRaw, maxRaw) {
+  const hasMin = minRaw !== null && minRaw !== undefined && String(minRaw).trim() !== '';
+  const hasMax = maxRaw !== null && maxRaw !== undefined && String(maxRaw).trim() !== '';
+  if (!hasMin && !hasMax) return '';
+
+  const minVal = hasMin ? Number(minRaw) : null;
+  const maxVal = hasMax ? Number(maxRaw) : null;
+  const minStr = Number.isFinite(minVal) ? minVal.toFixed(2) : String(minRaw);
+  const maxStr = Number.isFinite(maxVal) ? maxVal.toFixed(2) : String(maxRaw);
+
+  if (hasMin && hasMax) return `CGPA ${minStr}–${maxStr}`;
+  if (hasMin) return `CGPA ≥ ${minStr}`;
+  return `CGPA ≤ ${maxStr}`;
+}
+
 const AdminSurveys = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
@@ -92,16 +119,50 @@ const AdminSurveys = ({ navigation }) => {
     loadSurveys();
   };
 
-  // Targeting summary ka chhota text
+  // Targeting summary (matches AdminNoticeBoard audienceOf CGPA formatting)
   const getTargetText = (item) => {
     if (item.target_audience) {
+      let groups = [];
       try {
-        const groups = JSON.parse(item.target_audience);
-        if (Array.isArray(groups) && groups.length > 0) {
-          return `Custom Groups: ${groups.length}`;
-        }
+        groups = Array.isArray(item.target_audience)
+          ? item.target_audience
+          : JSON.parse(item.target_audience);
       } catch {
-        // fallback below
+        groups = [];
+      }
+
+      if (Array.isArray(groups) && groups.length > 0) {
+        return groups
+          .map((g, i) => {
+            const parts = [];
+            const depts = parseJsonList(g.departments);
+            parts.push(depts.length > 0 ? depts.join(', ') : 'All Depts');
+
+            const sems = parseJsonList(g.semesters);
+            if (sems.length > 0) parts.push('Sem ' + sems.join(', '));
+
+            const secs = parseJsonList(g.sections);
+            if (secs.length > 0) parts.push('Sec ' + secs.join(', '));
+
+            if (g.gender && g.gender !== 'All') parts.push(g.gender);
+
+            const cgpaLabel = formatCgpaRange(g.min_cgpa, g.max_cgpa);
+            if (cgpaLabel) parts.push(cgpaLabel);
+
+            const statuses = parseJsonList(g.status);
+            if (statuses.length > 0) {
+              parts.push(statuses.map((s) => (s === 'alumni' ? 'Alumni' : 'Current')).join('/'));
+            }
+
+            const emp = parseJsonList(g.employment_status);
+            if (emp.length > 0) parts.push(emp.join(', '));
+
+            const techs = parseJsonList(g.technologies);
+            if (techs.length > 0) parts.push('Tech: ' + techs.join(', '));
+
+            return `Group ${i + 1}: ${parts.join(' · ')}`;
+          })
+          .join(' | ');
       }
     }
 
@@ -112,6 +173,10 @@ const AdminSurveys = ({ navigation }) => {
     }
     if (item.gender && item.gender !== 'All') parts.push(item.gender);
     if (item.section) parts.push(`Sec: ${item.section}`);
+
+    const legacyCgpa = formatCgpaRange(item.min_cgpa, item.max_cgpa);
+    if (legacyCgpa) parts.push(legacyCgpa);
+
     if (item.include_alumni) parts.push('Alumni');
     return parts.join(' • ');
   };
@@ -270,7 +335,7 @@ const styles = StyleSheet.create({
   deadlineText: { fontSize: 11, color: COLORS.textSubtitle, fontWeight: '600' },
   surveyTitle: { fontSize: 16, fontWeight: '800', color: COLORS.textPrimary, marginBottom: 4 },
   surveyDesc: { fontSize: 13, color: COLORS.textSubtitle, marginBottom: 8, lineHeight: 18 },
-  targetText: { fontSize: 12, color: COLORS.textSubtitle, marginBottom: 10 },
+  targetText: { fontSize: 12, color: COLORS.textSubtitle, marginBottom: 10, lineHeight: 17 },
   actionRow: { flexDirection: 'row', marginBottom: 8 },
   resultsBtn: { backgroundColor: COLORS.lightGreen, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9 },
   resultsBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.primaryGreen },

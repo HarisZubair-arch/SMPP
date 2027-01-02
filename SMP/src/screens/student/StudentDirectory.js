@@ -25,18 +25,20 @@ const TEXT_COLORS = [
 
 // Technology tracks (array ya JSON string) ko clean comma-separated text mein badalne ka helper
 const formatTechTracks = (techRaw) => {
-  if (!techRaw) return '—';
+  if (!techRaw) return '';
   if (Array.isArray(techRaw)) {
-    return techRaw.length > 0 ? techRaw.join(', ') : '—';
+    const cleaned = techRaw.filter(Boolean);
+    return cleaned.length > 0 ? cleaned.join(', ') : '';
   }
   try {
     const parsed = JSON.parse(techRaw);
     if (Array.isArray(parsed)) {
-      return parsed.length > 0 ? parsed.join(', ') : '—';
+      const cleaned = parsed.filter(Boolean);
+      return cleaned.length > 0 ? cleaned.join(', ') : '';
     }
-    return String(parsed);
+    return String(parsed).trim();
   } catch {
-    return String(techRaw).trim() || '—';
+    return String(techRaw).trim();
   }
 };
 
@@ -73,7 +75,7 @@ const StudentDirectory = ({ navigation }) => {
     return () => clearTimeout(t);
   }, [loadStudents]);
 
-  // Search query ke mutabiq list filter karta hai (courses code/title bhi shamil)
+  // Search query ke mutabiq list filter karta hai (courses code/title aur technology_track bhi shamil)
   const filteredStudents = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return students;
@@ -86,6 +88,7 @@ const StudentDirectory = ({ navigation }) => {
       const semester = (item.semester || '').toLowerCase();
       const section = (item.section || '').toLowerCase();
       const email = (item.email || '').toLowerCase();
+      const tech = formatTechTracks(item.technology_track).toLowerCase();
       const coursesMatch = Array.isArray(item.courses)
         ? item.courses.some(
             (c) =>
@@ -102,6 +105,7 @@ const StudentDirectory = ({ navigation }) => {
         semester.includes(q) ||
         section.includes(q) ||
         email.includes(q) ||
+        tech.includes(q) ||
         coursesMatch
       );
     });
@@ -206,7 +210,7 @@ const StudentDirectory = ({ navigation }) => {
           <Text style={styles.searchIcon}>🔍</Text>
           <TextInput
             style={styles.searchInput}
-            placeholder="Search name, ARID, course, section..."
+            placeholder="Search name, ARID, course, section, tech..."
             placeholderTextColor="rgba(255,255,255,0.75)"
             value={search}
             onChangeText={setSearch}
@@ -265,6 +269,16 @@ const StudentDirectory = ({ navigation }) => {
               (() => {
                 const color = getColor(selectedStudent.id);
                 const isAlumni = selectedStudent.status === 'alumni';
+                const techText = formatTechTracks(selectedStudent.technology_track);
+                const hasCgpa =
+                  selectedStudent.cgpa !== null &&
+                  selectedStudent.cgpa !== undefined &&
+                  String(selectedStudent.cgpa).trim() !== '';
+                const cgpaValue = hasCgpa
+                  ? Number.isFinite(Number(selectedStudent.cgpa))
+                    ? Number(selectedStudent.cgpa).toFixed(2)
+                    : String(selectedStudent.cgpa)
+                  : '';
                 const enrolledCourses = Array.isArray(selectedStudent.courses)
                   ? selectedStudent.courses
                   : [];
@@ -275,19 +289,27 @@ const StudentDirectory = ({ navigation }) => {
                   {
                     icon: '📅',
                     label: isAlumni ? 'Status' : 'Semester',
-                    value: isAlumni ? 'Alumni (Graduated)' : selectedStudent.semester,
+                    value: isAlumni ? 'Alumni (Graduated)' : selectedStudent.semester || '—',
                   },
-                  ...(isAlumni
+                  ...(selectedStudent.section
+                    ? [{ icon: '🏷️', label: 'Section', value: selectedStudent.section }]
+                    : []),
+                  ...(hasCgpa ? [{ icon: '📊', label: 'CGPA', value: cgpaValue }] : []),
+                  ...(isAlumni && selectedStudent.employment_status
                     ? [
                         {
                           icon: '💼',
                           label: 'Employment Status',
-                          value: selectedStudent.employment_status || '—',
+                          value: selectedStudent.employment_status,
                         },
+                      ]
+                    : []),
+                  ...(techText
+                    ? [
                         {
                           icon: '💻',
-                          label: 'Technology Tracks',
-                          value: formatTechTracks(selectedStudent.technology_track),
+                          label: isAlumni ? 'Technology Tracks' : 'Technology Track',
+                          value: techText,
                         },
                       ]
                     : []),

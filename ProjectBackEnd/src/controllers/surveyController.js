@@ -26,6 +26,66 @@ function normalizeDeptCode(code) {
     return map[clean] || clean;
 }
 
+// Returns null if empty/missing, NaN if non-numeric, otherwise finite number
+function parseOptionalCgpa(val) {
+    if (val === null || val === undefined || String(val).trim() === '') return null;
+    const num = Number(val);
+    return Number.isFinite(num) ? num : NaN;
+}
+
+function isValidCgpaBound(val) {
+    return val === null || (!Number.isNaN(val) && val >= 0 && val <= 4);
+}
+
+// Inclusive CGPA check; fails closed if a bound exists and viewer CGPA is missing/invalid
+function cgpaMatchesRange(viewerCgpaRaw, minRaw, maxRaw) {
+    const minParsed = parseOptionalCgpa(minRaw);
+    const maxParsed = parseOptionalCgpa(maxRaw);
+    const minBound = isValidCgpaBound(minParsed) ? minParsed : null;
+    const maxBound = isValidCgpaBound(maxParsed) ? maxParsed : null;
+
+    if (minBound === null && maxBound === null) return true;
+
+    const viewerCgpa = parseOptionalCgpa(viewerCgpaRaw);
+    if (viewerCgpa === null || Number.isNaN(viewerCgpa)) return false;
+
+    if (minBound !== null && viewerCgpa < minBound) return false;
+    if (maxBound !== null && viewerCgpa > maxBound) return false;
+    return true;
+}
+
+function normalizeTargetAudience(targetAudience) {
+    if (!Array.isArray(targetAudience) || targetAudience.length === 0) return null;
+
+    const normalized = [];
+    for (let i = 0; i < targetAudience.length; i++) {
+        const g = targetAudience[i] || {};
+        const minCgpa = parseOptionalCgpa(g.min_cgpa);
+        const maxCgpa = parseOptionalCgpa(g.max_cgpa);
+
+        if (!isValidCgpaBound(minCgpa) || !isValidCgpaBound(maxCgpa)) {
+            return { error: `Group ${i + 1}: CGPA bounds must be between 0.00 and 4.00.` };
+        }
+        if (minCgpa !== null && maxCgpa !== null && minCgpa > maxCgpa) {
+            return { error: `Group ${i + 1}: min_cgpa cannot be greater than max_cgpa.` };
+        }
+
+        normalized.push({
+            departments: parseArrayField(g.departments),
+            semesters: parseArrayField(g.semesters),
+            sections: parseArrayField(g.sections),
+            gender: g.gender || 'All',
+            status: parseArrayField(g.status),
+            employment_status: parseArrayField(g.employment_status),
+            technologies: parseArrayField(g.technologies),
+            min_cgpa: minCgpa,
+            max_cgpa: maxCgpa,
+        });
+    }
+
+    return { json: JSON.stringify(normalized) };
+}
+
 function isSurveyClosed(survey) {
     if (survey.status === 'closed') return true;
     if (!survey.closes_at) return false;
@@ -76,6 +136,7 @@ function matchesGroup(group, query) {
         const viewerGender = String(query.gender || '').trim().toLowerCase();
         if (!viewerGender || viewerGender !== String(group.gender).trim().toLowerCase()) return false;
     }
+    if (!cgpaMatchesRange(query.cgpa, group.min_cgpa, group.max_cgpa)) return false;
     if (group.status?.length > 0) {
         const allowed = group.status.map((s) => String(s).trim().toLowerCase());
         if (!allowed.includes(viewerStatus)) return false;
@@ -104,7 +165,7 @@ function audienceCanSee(item, query) {
         }
     }
 
-    const { department, semester, section, gender, status, is_alumni, employment_status, technology, technology_track } = query;
+    const { department, semester, section, gender, status, is_alumni, employment_status, technology, technology_track, cgpa } = query;
     const isAlumniUser =
         String(status || '').toLowerCase() === 'alumni' ||
         String(is_alumni) === 'true' ||
@@ -130,6 +191,9 @@ function audienceCanSee(item, query) {
     if (item.gender && item.gender !== 'All' && gender && String(item.gender).toLowerCase() !== String(gender).toLowerCase()) {
         return false;
     }
+    if (!cgpaMatchesRange(cgpa, item.min_cgpa, item.max_cgpa)) {
+        return false;
+    }
 
     return departmentCanSee(item, department) && semesterInRange(semester, item.semester_from, item.semester_to);
 }
@@ -145,15 +209,15 @@ const surveyController = {
                 created_by, role, options,
                 department_mode = 'all', department_targets = [],
                 semester_from, semester_to, gender = 'All',
-                section, include_alumni = false,
+                section, min_cgpa = null, max_cgpa = null,
+                include_alumni = false,
                 alumni_employment_status, alumni_technologies = [],
                 exclude_current_student = false,
                 target_audience = null,
+                advisor_only = false,
             } = req.body;
 
             const userRole = String(req.user?.role || role || 'admin').toLowerCase();
-            // userRole comes from the request body (the app sends session.user.role).
-            // Both admin and teacher may create surveys, and neither needs approval, because there is no approval step.
             if (userRole !== 'admin' && userRole !== 'teacher') {
                 return res.status(403).json({ message: 'Only admin or teacher can create surveys.' });
             }
@@ -162,11 +226,88 @@ const surveyController = {
                 return res.status(400).json({ message: 'title, created_by and at least 2 options are required.' });
             }
 
-            const mode = ['all', 'include', 'exclude'].includes(department_mode) ? department_mode : 'all';
-            const targetAudienceJson = Array.isArray(target_audience) && target_audience.length > 0
-                ? JSON.stringify(target_audience)
-                : null;
             const pool = getPool();
+
+            let mode = ['all', 'include', 'exclude'].includes(department_mode) ? department_mode : 'all';
+            let deptTargetsJson = JSON.stringify(parseArrayField(department_targets));
+            let semFromVal = semester_from || null;
+            let semToVal = semester_to || null;
+            let genderVal = gender || 'All';
+            let sectionVal = section || null;
+            let includeAlumniFlag = include_alumni ? 1 : 0;
+            let alumniEmpVal = alumni_employment_status || null;
+            let alumniTechJson = JSON.stringify(parseArrayField(alumni_technologies));
+            let excludeStudentFlag = exclude_current_student ? 1 : 0;
+
+            let targetAudienceJson = null;
+            let finalMinCgpa = null;
+            let finalMaxCgpa = null;
+
+            if (Boolean(advisor_only)) {
+                if (userRole !== 'teacher') {
+                    return res.status(403).json({ message: 'Only teachers can post advisor-section-only surveys.' });
+                }
+
+                const advisorRes = await pool.request()
+                    .input('teacher_id', sql.Int, Number(created_by))
+                    .query(`
+                        SELECT TOP 1 department, semester, section
+                        FROM SECTION_ADVISORS
+                        WHERE teacher_id = @teacher_id
+                        ORDER BY assigned_at DESC
+                    `);
+
+                const advisorSec = advisorRes.recordset[0];
+                if (!advisorSec) {
+                    return res.status(400).json({
+                        message: 'You are not assigned as an advisor for any section.',
+                    });
+                }
+
+                mode = 'all';
+                deptTargetsJson = JSON.stringify([]);
+                semFromVal = null;
+                semToVal = null;
+                genderVal = 'All';
+                sectionVal = null;
+                includeAlumniFlag = 0;
+                alumniEmpVal = null;
+                alumniTechJson = JSON.stringify([]);
+                excludeStudentFlag = 0;
+                finalMinCgpa = null;
+                finalMaxCgpa = null;
+
+                targetAudienceJson = JSON.stringify([
+                    {
+                        departments: [advisorSec.department],
+                        semesters: [advisorSec.semester],
+                        sections: [advisorSec.section],
+                        gender: 'All',
+                        status: ['current'],
+                        employment_status: [],
+                        technologies: [],
+                        min_cgpa: null,
+                        max_cgpa: null,
+                    },
+                ]);
+            } else if (Array.isArray(target_audience) && target_audience.length > 0) {
+                const normalized = normalizeTargetAudience(target_audience);
+                if (normalized.error) {
+                    return res.status(400).json({ message: normalized.error });
+                }
+                targetAudienceJson = normalized.json;
+            } else {
+                const parsedMin = parseOptionalCgpa(min_cgpa);
+                const parsedMax = parseOptionalCgpa(max_cgpa);
+                if (!isValidCgpaBound(parsedMin) || !isValidCgpaBound(parsedMax)) {
+                    return res.status(400).json({ message: 'CGPA bounds must be between 0.00 and 4.00.' });
+                }
+                if (parsedMin !== null && parsedMax !== null && parsedMin > parsedMax) {
+                    return res.status(400).json({ message: 'min_cgpa cannot be greater than max_cgpa.' });
+                }
+                finalMinCgpa = parsedMin;
+                finalMaxCgpa = parsedMax;
+            }
 
             const inserted = await pool.request()
                 .input('title', sql.NVarChar(150), title)
@@ -176,27 +317,29 @@ const surveyController = {
                 .input('created_by', sql.Int, created_by)
                 .input('status', sql.NVarChar(20), 'active')
                 .input('department_mode', sql.NVarChar(10), mode)
-                .input('department_targets', sql.NVarChar(sql.MAX), JSON.stringify(parseArrayField(department_targets)))
-                .input('semester_from', sql.NVarChar(10), semester_from || null)
-                .input('semester_to', sql.NVarChar(10), semester_to || null)
-                .input('gender', sql.NVarChar(20), gender || 'All')
-                .input('section', sql.NVarChar(30), section || null)
-                .input('include_alumni', sql.Bit, include_alumni ? 1 : 0)
-                .input('alumni_employment_status', sql.NVarChar(60), alumni_employment_status || null)
-                .input('alumni_technologies', sql.NVarChar(sql.MAX), JSON.stringify(parseArrayField(alumni_technologies)))
-                .input('exclude_current_student', sql.Bit, exclude_current_student ? 1 : 0)
+                .input('department_targets', sql.NVarChar(sql.MAX), deptTargetsJson)
+                .input('semester_from', sql.NVarChar(10), semFromVal)
+                .input('semester_to', sql.NVarChar(10), semToVal)
+                .input('gender', sql.NVarChar(20), genderVal)
+                .input('section', sql.NVarChar(30), sectionVal)
+                .input('min_cgpa', sql.Decimal(4, 2), finalMinCgpa)
+                .input('max_cgpa', sql.Decimal(4, 2), finalMaxCgpa)
+                .input('include_alumni', sql.Bit, includeAlumniFlag)
+                .input('alumni_employment_status', sql.NVarChar(60), alumniEmpVal)
+                .input('alumni_technologies', sql.NVarChar(sql.MAX), alumniTechJson)
+                .input('exclude_current_student', sql.Bit, excludeStudentFlag)
                 .input('target_audience', sql.NVarChar(sql.MAX), targetAudienceJson)
                 .query(`
                     INSERT INTO SURVEYS
                     (title, description, image_url, closes_at, created_by, status,
                      department_mode, department_targets, semester_from, semester_to, gender,
-                     section, include_alumni, alumni_employment_status, alumni_technologies,
-                     exclude_current_student, target_audience)
+                     section, min_cgpa, max_cgpa, include_alumni, alumni_employment_status,
+                     alumni_technologies, exclude_current_student, target_audience)
                     OUTPUT INSERTED.id
                     VALUES (@title, @description, @image_url, @closes_at, @created_by, @status,
                             @department_mode, @department_targets, @semester_from, @semester_to, @gender,
-                            @section, @include_alumni, @alumni_employment_status, @alumni_technologies,
-                            @exclude_current_student, @target_audience)
+                            @section, @min_cgpa, @max_cgpa, @include_alumni, @alumni_employment_status,
+                            @alumni_technologies, @exclude_current_student, @target_audience)
                 `);
 
             const surveyId = inserted.recordset[0].id;
@@ -221,8 +364,8 @@ const surveyController = {
             const surveysResult = await pool.request().query(
                 "SELECT id, title, description, image_url, closes_at, created_by, status, " +
                 "department_mode, department_targets, semester_from, semester_to, gender, " +
-                "section, include_alumni, alumni_employment_status, alumni_technologies, " +
-                "exclude_current_student, target_audience, created_at " +
+                "section, min_cgpa, max_cgpa, include_alumni, alumni_employment_status, " +
+                "alumni_technologies, exclude_current_student, target_audience, created_at " +
                 "FROM SURVEYS WHERE status = 'active' ORDER BY created_at DESC"
             );
             const optionsResult = await pool.request().query(
@@ -236,9 +379,7 @@ const surveyController = {
                 options: allOptions.filter((o) => o.survey_id === s.id),
             }));
 
-            // role comes from the URL (?role=teacher) that the screen sends
             const viewerRole = String(req.query.role || req.user?.role || '').toLowerCase();
-            // Staff (admin or teacher) see all surveys; students only see the ones meant for them
             const isStaff = viewerRole === 'admin' || viewerRole === 'teacher';
             const visible = isStaff ? withOptions : withOptions.filter((s) => audienceCanSee(s, req.query));
 

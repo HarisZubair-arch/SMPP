@@ -16,7 +16,7 @@ import * as noticeApi from '../../api/noticeApi';
 import * as noticeRequestApi from '../../api/noticeRequestApi';
 import { getNoticeImageUrl } from '../../utils/noticeImages';
 
-// Admin quick action menu cards ki configuration
+// Quick-action grid items for admin navigation (tabs or stack routes)
 const MENU_ITEMS = [
   { id: '1', label: 'Manage Notices', emoji: '📋', tab: 'Notices', bg: '#e8f5e9', color: '#1d7837' },
   { id: '2', label: 'Post Notice', emoji: '📝', route: 'AdminPostNotice', bg: '#e3f2fd', color: '#1565c0' },
@@ -24,21 +24,28 @@ const MENU_ITEMS = [
   { id: '4', label: 'Create Survey', emoji: '📊', route: 'AdminCreateSurvey', bg: '#f3e5f5', color: '#7b1fa2' },
 ];
 
-// ISO date string ko short readable format (e.g. Dec 07) mein convert karne ka helper
+// Formats ISO timestamps into short month/day labels (e.g., "Dec 07")
 const formatDate = (iso) => {
   if (!iso) return '';
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit' });
 };
 
-// AdminDashboard: Admin ko stats, quick actions, pending requests banner aur recent notices dikhane wali screen
+const isPinnedNotice = (notice) => {
+  const val = notice?.is_pinned;
+  return val === true || val === 1 || val === '1';
+};
+
+// Displays admin KPIs, quick actions, pending approval banner, and recent notices
 const AdminDashboard = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
 
+  // Time-of-day greeting for the header
   const currentHour = new Date().getHours();
   const greeting =
     currentHour < 12 ? 'Good Morning' : currentHour < 17 ? 'Good Afternoon' : 'Good Evening';
 
+  // Dashboard metrics, notice feed, error banner, and pull-to-refresh state
   const [stats, setStats] = useState({ students: 0, pending: 0, notices: 0 });
   const [recentNotices, setRecentNotices] = useState([]);
   const [dashboardError, setDashboardError] = useState('');
@@ -48,13 +55,14 @@ const AdminDashboard = ({ navigation }) => {
   const adminCode = session?.admin?.admin_code;
   const userName = session?.user?.name;
 
+  // Loads student count, pending request count, and latest notices independently via allSettled
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
       const results = await Promise.allSettled([
         studentApi.getAllStudents(),
-        noticeRequestApi.getAllRequests('pending'),
-        noticeApi.getAllNotices({ limit: 5, user_id: userId }),
+        noticeRequestApi.getAllRequests({ status: 'pending' }),
+        noticeApi.getAllNotices({ user_id: userId }),
       ]);
       const [studentsResult, pendingResult, noticesResult] = results;
 
@@ -66,7 +74,7 @@ const AdminDashboard = ({ navigation }) => {
         pendingResult.status === 'fulfilled' && Array.isArray(pendingResult.value)
           ? pendingResult.value
           : [];
-      const notices =
+      const allNotices =
         noticesResult.status === 'fulfilled' && Array.isArray(noticesResult.value)
           ? noticesResult.value
           : [];
@@ -74,9 +82,9 @@ const AdminDashboard = ({ navigation }) => {
       setStats({
         students: students.length,
         pending: pending.length,
-        notices: notices.length,
+        notices: allNotices.length,
       });
-      setRecentNotices(notices);
+      setRecentNotices(allNotices.slice(0, 5));
       setDashboardError(
         noticesResult.status === 'rejected'
           ? noticesResult.reason?.message || 'Could not load recent notices.'
@@ -89,12 +97,14 @@ const AdminDashboard = ({ navigation }) => {
     }
   }, [userId]);
 
+  // Initial load plus re-sync whenever returning from Approvals, Post Notice, or Surveys
   useEffect(() => {
     load();
     const unsubscribe = navigation.addListener('focus', load);
     return unsubscribe;
   }, [navigation, load]);
 
+  // Routes either to a parent tab navigator or a child stack screen
   const openMenuItem = (item) => {
     if (item.tab) navigation.getParent()?.navigate(item.tab);
     else if (item.route) navigation.navigate(item.route);
@@ -114,6 +124,7 @@ const AdminDashboard = ({ navigation }) => {
 
   return (
     <View style={styles.container}>
+      {/* Header with admin profile, avatar shortcut, and horizontal KPI cards */}
       <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
         <View style={styles.headerRow}>
           <View style={styles.flex}>
@@ -150,6 +161,7 @@ const AdminDashboard = ({ navigation }) => {
         </ScrollView>
       </View>
 
+      {/* Main dashboard body with pull-to-refresh */}
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom, 20) + 80 }]}
@@ -176,6 +188,41 @@ const AdminDashboard = ({ navigation }) => {
           ))}
         </View>
 
+        {/* Student directory callout */}
+        <TouchableOpacity
+          activeOpacity={0.8}
+          style={styles.directoryBanner}
+          onPress={() => navigation.navigate('AdminStudentDirectory')}
+        >
+          <View style={styles.pendingLeft}>
+            <Text style={styles.pendingEmoji}>🎓</Text>
+            <View style={styles.flex}>
+              <Text style={styles.directoryTitle}>Student Directory</Text>
+              <Text style={styles.directorySub}>
+                Update current students&apos; dept + program, section &amp; semester
+              </Text>
+            </View>
+          </View>
+          <Text style={styles.directoryArrow}>→</Text>
+        </TouchableOpacity>
+
+        {/* Assign section advisors callout */}
+        <TouchableOpacity
+          activeOpacity={0.8}
+          style={styles.advisorBanner}
+          onPress={() => navigation.navigate('AdminAssignAdvisors')}
+        >
+          <View style={styles.pendingLeft}>
+            <Text style={styles.pendingEmoji}>🧑‍🏫</Text>
+            <View>
+              <Text style={styles.advisorTitle}>Assign Advisors</Text>
+              <Text style={styles.advisorSub}>Tap to assign one teacher per section</Text>
+            </View>
+          </View>
+          <Text style={styles.advisorArrow}>→</Text>
+        </TouchableOpacity>
+
+        {/* Pending student notice requests callout */}
         <TouchableOpacity
           activeOpacity={0.8}
           style={styles.pendingBanner}
@@ -191,53 +238,67 @@ const AdminDashboard = ({ navigation }) => {
           <Text style={styles.pendingArrow}>→</Text>
         </TouchableOpacity>
 
+        {/* Recent notices feed (opens AdminNoticeBoard modal on tap) */}
         <Text style={styles.sectionLabel}>Recent Notices</Text>
         {dashboardError ? (
           <Text style={styles.emptyText}>{dashboardError}</Text>
         ) : recentNotices.length === 0 ? (
           <Text style={styles.emptyText}>No notices yet.</Text>
         ) : (
-          recentNotices.map((item) => (
-            <TouchableOpacity
-              key={item.id}
-              activeOpacity={0.8}
-              style={styles.activityRow}
-              onPress={() =>
-                navigation.getParent()?.navigate('Notices', {
-                  screen: 'AdminNoticeBoard',
-                  params: { selectedNotice: item },
-                })
-              }
-            >
-              {item.image_url ? (
-                <Image
-                  source={{ uri: getNoticeImageUrl(item.image_url) }}
-                  style={styles.noticeThumb}
-                />
-              ) : (
-                <View style={styles.activityIconBox}>
-                  <Text style={styles.activityEmoji}>📢</Text>
-                </View>
-              )}
+          recentNotices.map((item) => {
+            const pinned = isPinnedNotice(item);
+            const imgUri = getNoticeImageUrl(item.image_url);
+            return (
+              <TouchableOpacity
+                key={item.id}
+                activeOpacity={0.8}
+                style={[styles.activityRow, pinned && styles.pinnedActivityRow]}
+                onPress={() =>
+                  navigation.getParent()?.navigate('Notices', {
+                    screen: 'AdminNoticeBoard',
+                    params: { selectedNotice: item },
+                  })
+                }
+              >
+                {imgUri ? (
+                  <Image
+                    source={{ uri: imgUri }}
+                    style={styles.noticeThumb}
+                    resizeMode="contain"
+                    onError={(e) =>
+                      console.log('Dashboard IMG ERR:', item.id, imgUri, e.nativeEvent.error)
+                    }
+                  />
+                ) : (
+                  <View style={styles.activityIconBox}>
+                    <Text style={styles.activityEmoji}>📢</Text>
+                  </View>
+                )}
 
-              <View style={styles.activityContent}>
-                <Text style={styles.activityAction} numberOfLines={1}>
-                  {item.title}
-                </Text>
-                <View style={styles.metaRow}>
-                  <Text style={styles.activityDetail}>{item.category}</Text>
-                  {item.include_alumni ? (
-                    <Text style={styles.alumniTag}>· Alumni Targeted</Text>
+                <View style={styles.activityContent}>
+                  <Text style={styles.activityAction} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                  <View style={styles.metaRow}>
+                    <Text style={styles.activityDetail}>{item.category}</Text>
+                    {pinned ? (
+                      <View style={styles.pinnedBadge}>
+                        <Text style={styles.pinnedBadgeText}>📌 Pinned</Text>
+                      </View>
+                    ) : null}
+                    {item.include_alumni ? (
+                      <Text style={styles.alumniTag}>· Alumni Targeted</Text>
+                    ) : null}
+                  </View>
+                  {item.notice_date ? (
+                    <Text style={styles.activityDetail}>📅 {formatDate(item.notice_date)}</Text>
                   ) : null}
                 </View>
-                {item.notice_date ? (
-                  <Text style={styles.activityDetail}>📅 {formatDate(item.notice_date)}</Text>
-                ) : null}
-              </View>
 
-              <Text style={styles.activityTime}>{formatDate(item.created_at)}</Text>
-            </TouchableOpacity>
-          ))
+                <Text style={styles.activityTime}>{formatDate(item.created_at)}</Text>
+              </TouchableOpacity>
+            );
+          })
         )}
       </ScrollView>
     </View>
@@ -322,6 +383,34 @@ const styles = StyleSheet.create({
   menuEmoji: { fontSize: 24 },
   menuLabel: { fontSize: 13, fontWeight: '700', color: COLORS.textPrimary, marginBottom: 2 },
   menuArrow: { fontSize: 18, fontWeight: '800', lineHeight: 20 },
+  directoryBanner: {
+    backgroundColor: '#e3f2fd',
+    borderRadius: 16,
+    padding: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    borderLeftWidth: 4,
+    borderLeftColor: '#1565c0',
+  },
+  directoryTitle: { fontSize: 14, fontWeight: '800', color: '#1565c0' },
+  directorySub: { fontSize: 12, color: '#0d47a1', marginTop: 2 },
+  directoryArrow: { fontSize: 19, color: '#1565c0', fontWeight: '800' },
+  advisorBanner: {
+    backgroundColor: '#e8f5e9',
+    borderRadius: 16,
+    padding: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    borderLeftWidth: 4,
+    borderLeftColor: '#1d7837',
+  },
+  advisorTitle: { fontSize: 14, fontWeight: '800', color: '#1d7837' },
+  advisorSub: { fontSize: 12, color: '#1b5e20', marginTop: 2 },
+  advisorArrow: { fontSize: 19, color: '#1d7837', fontWeight: '800' },
   pendingBanner: {
     backgroundColor: '#fff8e1',
     borderRadius: 16,
@@ -348,7 +437,13 @@ const styles = StyleSheet.create({
     elevation: 1,
     gap: 12,
   },
-  noticeThumb: { width: 44, height: 44, borderRadius: 10, backgroundColor: COLORS.cardFill },
+  pinnedActivityRow: { borderLeftWidth: 4, borderLeftColor: '#e65100' },
+  noticeThumb: {
+    width: 56,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: COLORS.cardFill,
+  },
   activityIconBox: {
     width: 42,
     height: 42,
@@ -362,6 +457,8 @@ const styles = StyleSheet.create({
   activityAction: { fontSize: 13, fontWeight: '700', color: COLORS.textPrimary },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2, flexWrap: 'wrap' },
   activityDetail: { fontSize: 12, color: COLORS.textSubtitle },
+  pinnedBadge: { backgroundColor: '#fff3e0', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 10 },
+  pinnedBadgeText: { fontSize: 9, fontWeight: '800', color: '#e65100' },
   alumniTag: { fontSize: 11, fontWeight: '700', color: COLORS.accentGreen },
   activityTime: { fontSize: 11, color: COLORS.placeholder, fontWeight: '600' },
   emptyText: { fontSize: 13, color: COLORS.textSubtitle, textAlign: 'center', paddingVertical: 16 },

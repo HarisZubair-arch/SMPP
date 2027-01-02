@@ -10,20 +10,19 @@ import {
   Modal,
   ScrollView,
   Alert,
+  Switch,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS } from '../../theme';
 import * as noticeRequestApi from '../../api/noticeRequestApi';
 import { getNoticeImageUrl } from '../../utils/noticeImages';
 
-// Request status badges ke color aur label configurations
 const STATUS_CONFIG = {
   pending: { bg: '#fff8e1', text: '#e65100', dot: '#e65100', label: 'PENDING' },
   approved: { bg: '#e8f5e9', text: '#1d7837', dot: '#28a745', label: 'APPROVED' },
   rejected: { bg: '#fff0f0', text: '#c62828', dot: '#dc3545', label: 'REJECTED' },
 };
 
-// Notice category chips ke badge colors
 const CATEGORY_COLORS = {
   Academic: { bg: '#e8f5e9', text: '#1d7837' },
   Update: { bg: '#fff3e0', text: '#e65100' },
@@ -55,6 +54,16 @@ const formatDate = (iso) => {
 const getInitials = (name = '') =>
   name.split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase() || '?';
 
+const isCommentsDisabled = (request) => {
+  const val = request?.comments_disabled;
+  return val === true || val === 1 || val === '1';
+};
+
+const isPriorityRequest = (request) => {
+  const val = request?.is_priority;
+  return val === true || val === 1 || val === '1';
+};
+
 function parseJsonList(val) {
   if (!val) return [];
   if (Array.isArray(val)) return val;
@@ -67,7 +76,6 @@ function parseJsonList(val) {
 }
 
 const audienceOf = (item) => {
-  // 1. Check Custom Target Groups first
   if (item.target_audience) {
     let groups = [];
     try {
@@ -91,8 +99,20 @@ const audienceOf = (item) => {
         if (g.sections && g.sections.length > 0) parts.push('Sec ' + g.sections.join(', '));
         if (g.gender && g.gender !== 'All') parts.push(g.gender);
         if (g.status && g.status.length > 0) parts.push(g.status.join('/'));
-        if (g.employment_status && g.employment_status.length > 0) parts.push(g.employment_status.join(', '));
-        if (g.technologies && g.technologies.length > 0) parts.push('Tech: ' + g.technologies.join(', '));
+        if (g.employment_status && g.employment_status.length > 0) {
+          parts.push(g.employment_status.join(', '));
+        }
+        if (g.technologies && g.technologies.length > 0) {
+          parts.push('Tech: ' + g.technologies.join(', '));
+        }
+
+        const gMinCgpa = g.min_cgpa !== null && g.min_cgpa !== undefined && g.min_cgpa !== '';
+        const gMaxCgpa = g.max_cgpa !== null && g.max_cgpa !== undefined && g.max_cgpa !== '';
+        if (gMinCgpa || gMaxCgpa) {
+          const minLabel = gMinCgpa ? Number(g.min_cgpa).toFixed(2) : '0.00';
+          const maxLabel = gMaxCgpa ? Number(g.max_cgpa).toFixed(2) : '4.00';
+          parts.push(`CGPA ${minLabel}–${maxLabel}`);
+        }
 
         text.push('Group ' + (i + 1) + ': ' + parts.join(' · '));
       }
@@ -100,7 +120,6 @@ const audienceOf = (item) => {
     }
   }
 
-  // 2. Old filters fallback (if no custom groups)
   const targets = parseJsonList(item.department_targets);
   const dept =
     item.department_mode === 'include'
@@ -115,6 +134,18 @@ const audienceOf = (item) => {
       : 'All Semesters';
 
   let base = `${dept} · ${sem}`;
+
+  if (item.section) {
+    base += ` · Sec ${item.section}`;
+  }
+
+  const hasMinCgpa = item.min_cgpa !== null && item.min_cgpa !== undefined && item.min_cgpa !== '';
+  const hasMaxCgpa = item.max_cgpa !== null && item.max_cgpa !== undefined && item.max_cgpa !== '';
+  if (hasMinCgpa || hasMaxCgpa) {
+    const minLabel = hasMinCgpa ? Number(item.min_cgpa).toFixed(2) : '0.00';
+    const maxLabel = hasMaxCgpa ? Number(item.max_cgpa).toFixed(2) : '4.00';
+    base += ` · CGPA ${minLabel}–${maxLabel}`;
+  }
 
   if (item.include_alumni) {
     base += ' · Alumni';
@@ -168,6 +199,8 @@ const AdminApprovals = ({ navigation }) => {
   const [search, setSearch] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
   const [selectedRequest, setSelectedRequest] = useState(null);
+  const [commentsOverride, setCommentsOverride] = useState(false);
+  const [pinOverride, setPinOverride] = useState(false);
   const [loading, setLoading] = useState(true);
   const [actioning, setActioning] = useState(false);
 
@@ -175,6 +208,12 @@ const AdminApprovals = ({ navigation }) => {
   const [requestToReject, setRequestToReject] = useState(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [reasonError, setReasonError] = useState('');
+
+  const openDetailModal = (requestItem) => {
+    setSelectedRequest(requestItem);
+    setCommentsOverride(isCommentsDisabled(requestItem));
+    setPinOverride(isPriorityRequest(requestItem));
+  };
 
   const loadRequests = useCallback(async () => {
     setLoading(true);
@@ -218,10 +257,16 @@ const AdminApprovals = ({ navigation }) => {
     setReasonError('');
   };
 
-  const updateStatus = async (id, status, reason = null) => {
+  const updateStatus = async (
+    id,
+    status,
+    reason = null,
+    commentsDisabled = undefined,
+    isPinned = undefined
+  ) => {
     setActioning(true);
     try {
-      await noticeRequestApi.updateRequestStatus(id, status, reason);
+      await noticeRequestApi.updateRequestStatus(id, status, reason, commentsDisabled, isPinned);
 
       setRejectModalVisible(false);
       setRequestToReject(null);
@@ -234,21 +279,53 @@ const AdminApprovals = ({ navigation }) => {
       Alert.alert(
         status === 'approved' ? '✅ Request Approved' : '❌ Request Rejected',
         status === 'approved'
-          ? 'It has been published to the Notice Board.'
+          ? isPinned === true
+            ? 'Published and pinned to the Notice Board.'
+            : 'It has been published to the Notice Board.'
           : 'The request has been rejected with your reason.',
         [{ text: 'OK' }]
       );
     } catch (err) {
+      const isPinLimitError =
+        status === 'approved' &&
+        (err?.status === 409 || err?.code === 'PIN_LIMIT_REACHED');
+
+      if (isPinLimitError) {
+        Alert.alert(
+          'Pin Limit Reached (4/4)',
+          err.message ||
+            'Maximum of 4 pinned notices reached. Unpin one first or publish without pinning.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Publish Without Pinning',
+              onPress: () => updateStatus(id, status, reason, commentsDisabled, false),
+            },
+          ]
+        );
+        return;
+      }
+
       Alert.alert('Error', err.message || 'Could not update the request.');
     } finally {
       setActioning(false);
     }
   };
 
-  const handleApprove = (id) => {
-    Alert.alert('Approve Request', 'This will publish it to the Notice Board. Continue?', [
+  const handleApprove = (requestItem, commentsDisabled = undefined, isPinned = undefined) => {
+    const effectivePin =
+      isPinned !== undefined ? isPinned : isPriorityRequest(requestItem);
+    const bodyText = effectivePin
+      ? 'This will publish and pin it (Priority Notice) to the Notice Board. Continue?'
+      : 'This will publish it to the Notice Board. Continue?';
+
+    Alert.alert('Approve Request', bodyText, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Approve', onPress: () => updateStatus(id, 'approved') },
+      {
+        text: 'Approve',
+        onPress: () =>
+          updateStatus(requestItem.id, 'approved', null, commentsDisabled, effectivePin),
+      },
     ]);
   };
 
@@ -264,12 +341,15 @@ const AdminApprovals = ({ navigation }) => {
 
   const renderItem = ({ item }) => {
     const status = STATUS_CONFIG[item.status] || STATUS_CONFIG.pending;
+    const commentsOff = isCommentsDisabled(item);
+    const priority = isPriorityRequest(item);
+    const cardImgUri = getNoticeImageUrl(item.image_url);
 
     return (
       <TouchableOpacity
         activeOpacity={0.8}
         style={styles.card}
-        onPress={() => setSelectedRequest(item)}
+        onPress={() => openDetailModal(item)}
       >
         <View style={styles.cardTop}>
           <View style={styles.initials}>
@@ -291,11 +371,14 @@ const AdminApprovals = ({ navigation }) => {
           </View>
         </View>
 
-        {item.image_url ? (
+        {cardImgUri ? (
           <Image
-            source={{ uri: getNoticeImageUrl(item.image_url) }}
+            source={{ uri: cardImgUri }}
             style={styles.cardImage}
-            resizeMode="cover"
+            resizeMode="contain"
+            onError={(e) =>
+              console.log('Approvals IMG ERR:', item.id, cardImgUri, e.nativeEvent.error)
+            }
           />
         ) : null}
 
@@ -303,6 +386,16 @@ const AdminApprovals = ({ navigation }) => {
 
         <View style={styles.cardMeta}>
           <CategoryTag category={item.category} />
+          {priority ? (
+            <View style={styles.priorityBadge}>
+              <Text style={styles.priorityBadgeText}>📌 PRIORITY</Text>
+            </View>
+          ) : null}
+          {commentsOff ? (
+            <View style={styles.commentsOffBadge}>
+              <Text style={styles.commentsOffBadgeText}>🔒 COMMENTS OFF</Text>
+            </View>
+          ) : null}
           <Text style={styles.submittedDate}>📅 {formatDate(item.created_at)}</Text>
         </View>
 
@@ -319,7 +412,7 @@ const AdminApprovals = ({ navigation }) => {
             <TouchableOpacity
               activeOpacity={0.8}
               style={styles.approveBtn}
-              onPress={() => handleApprove(item.id)}
+              onPress={() => handleApprove(item)}
             >
               <Text style={styles.approveBtnIcon}>✓</Text>
               <Text style={styles.approveBtnText}>APPROVE</Text>
@@ -338,6 +431,8 @@ const AdminApprovals = ({ navigation }) => {
       </TouchableOpacity>
     );
   };
+
+  const modalImgUri = selectedRequest ? getNoticeImageUrl(selectedRequest.image_url) : null;
 
   return (
     <View style={styles.container}>
@@ -431,7 +526,6 @@ const AdminApprovals = ({ navigation }) => {
         }
       />
 
-      {/* Request Detail Bottom Sheet Modal */}
       <Modal
         visible={!!selectedRequest}
         transparent
@@ -473,16 +567,29 @@ const AdminApprovals = ({ navigation }) => {
                   </Text>
                 ) : null}
 
-                {selectedRequest.image_url ? (
+                {modalImgUri ? (
                   <Image
-                    source={{ uri: getNoticeImageUrl(selectedRequest.image_url) }}
+                    source={{ uri: modalImgUri }}
                     style={styles.modalImage}
                     resizeMode="contain"
+                    onError={(e) =>
+                      console.log('ApprovalsModal IMG ERR:', selectedRequest.id, modalImgUri, e.nativeEvent.error)
+                    }
                   />
                 ) : null}
 
                 <View style={styles.modalMeta}>
                   <CategoryTag category={selectedRequest.category} />
+                  {(selectedRequest.status === 'pending' ? pinOverride : isPriorityRequest(selectedRequest)) ? (
+                    <View style={styles.priorityBadge}>
+                      <Text style={styles.priorityBadgeText}>📌 PRIORITY</Text>
+                    </View>
+                  ) : null}
+                  {(selectedRequest.status === 'pending' ? commentsOverride : isCommentsDisabled(selectedRequest)) ? (
+                    <View style={styles.commentsOffBadge}>
+                      <Text style={styles.commentsOffBadgeText}>🔒 COMMENTS OFF</Text>
+                    </View>
+                  ) : null}
                   <Text style={styles.modalDate}>📅 {formatDate(selectedRequest.created_at)}</Text>
                 </View>
 
@@ -492,6 +599,46 @@ const AdminApprovals = ({ navigation }) => {
                 <ScrollView style={styles.modalDescScroll} showsVerticalScrollIndicator={false}>
                   <Text style={styles.modalDescription}>{selectedRequest.description}</Text>
                 </ScrollView>
+
+                {selectedRequest.status === 'pending' && (
+                  <>
+                    <View style={styles.overrideRow}>
+                      <View style={styles.overrideTextWrap}>
+                        <Text style={styles.overrideTitle}>Pin on notice board (Priority)</Text>
+                        <Text style={styles.overrideHint}>
+                          {isPriorityRequest(selectedRequest)
+                            ? 'Student requested priority notice (max 4 pinned)'
+                            : 'Student requested standard notice'}
+                        </Text>
+                      </View>
+                      <Switch
+                        value={pinOverride}
+                        onValueChange={setPinOverride}
+                        disabled={actioning}
+                        trackColor={{ false: COLORS.cardFill, true: COLORS.primaryGreen }}
+                        thumbColor={COLORS.white}
+                      />
+                    </View>
+
+                    <View style={styles.overrideRow}>
+                      <View style={styles.overrideTextWrap}>
+                        <Text style={styles.overrideTitle}>Disable comments on publish</Text>
+                        <Text style={styles.overrideHint}>
+                          {isCommentsDisabled(selectedRequest)
+                            ? 'Student requested comments off'
+                            : 'Student requested comments on'}
+                        </Text>
+                      </View>
+                      <Switch
+                        value={commentsOverride}
+                        onValueChange={setCommentsOverride}
+                        disabled={actioning}
+                        trackColor={{ false: COLORS.cardFill, true: COLORS.primaryGreen }}
+                        thumbColor={COLORS.white}
+                      />
+                    </View>
+                  </>
+                )}
 
                 {selectedRequest.status === 'rejected' && (
                   <ReasonBox reason={selectedRequest.rejection_reason} isModal />
@@ -503,7 +650,15 @@ const AdminApprovals = ({ navigation }) => {
                       activeOpacity={0.8}
                       style={styles.modalApproveBtn}
                       disabled={actioning}
-                      onPress={() => updateStatus(selectedRequest.id, 'approved')}
+                      onPress={() =>
+                        updateStatus(
+                          selectedRequest.id,
+                          'approved',
+                          null,
+                          commentsOverride,
+                          pinOverride
+                        )
+                      }
                     >
                       <Text style={styles.modalApproveBtnText}>
                         {actioning ? '...' : '✓ APPROVE'}
@@ -536,7 +691,6 @@ const AdminApprovals = ({ navigation }) => {
         </TouchableOpacity>
       </Modal>
 
-      {/* Rejection Reason Pop-up Modal */}
       <Modal
         visible={rejectModalVisible}
         transparent
@@ -637,12 +791,23 @@ const styles = StyleSheet.create({
   statusBadge: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 20, gap: 3 },
   statusDot: { fontSize: 8 },
   statusText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.3 },
-  cardImage: { width: '100%', height: 140, borderRadius: 12, marginTop: 2, marginBottom: 10, backgroundColor: COLORS.cardFill },
+  cardImage: {
+    width: '100%',
+    height: 190,
+    borderRadius: 12,
+    marginTop: 2,
+    marginBottom: 10,
+    backgroundColor: COLORS.cardFill,
+  },
   requestSubject: { fontSize: 15, fontWeight: '700', color: COLORS.textPrimary, marginBottom: 7 },
-  cardMeta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  cardMeta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' },
   audienceText: { fontSize: 12, color: COLORS.textSubtitle, marginBottom: 8, lineHeight: 17 },
   categoryTag: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20 },
   categoryTagText: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.3 },
+  priorityBadge: { backgroundColor: '#fff3e0', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20 },
+  priorityBadgeText: { fontSize: 10, fontWeight: '800', color: '#e65100', letterSpacing: 0.3 },
+  commentsOffBadge: { backgroundColor: COLORS.cardFill, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20 },
+  commentsOffBadgeText: { fontSize: 10, fontWeight: '800', color: COLORS.textSubtitle, letterSpacing: 0.3 },
   submittedDate: { fontSize: 12, color: COLORS.textSubtitle },
   previewText: { fontSize: 13, color: COLORS.textSubtitle, lineHeight: 19, marginBottom: 10 },
   cardReasonBox: { flexDirection: 'row', flexWrap: 'wrap', backgroundColor: '#fff5f5', borderLeftWidth: 3, borderLeftColor: COLORS.errorRed, borderRadius: 10, padding: 10, marginBottom: 10 },
@@ -673,13 +838,33 @@ const styles = StyleSheet.create({
   modalDivider: { height: 1, backgroundColor: COLORS.cardFill, marginVertical: 12 },
   modalSubject: { fontSize: 17, fontWeight: '800', color: COLORS.textPrimary, marginBottom: 6 },
   modalEventDate: { fontSize: 12, color: COLORS.textSubtitle, fontWeight: '600', marginBottom: 8 },
-  modalImage: { width: '100%', height: 200, borderRadius: 12, marginVertical: 10, backgroundColor: COLORS.cardFill },
-  modalMeta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  modalImage: {
+    width: '100%',
+    height: 240,
+    borderRadius: 12,
+    marginVertical: 10,
+    backgroundColor: COLORS.cardFill,
+  },
+  modalMeta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' },
   modalAudience: { fontSize: 12, color: COLORS.textSubtitle, marginBottom: 12, lineHeight: 18 },
   modalDate: { fontSize: 12, color: COLORS.textSubtitle },
   modalSectionLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textSubtitle, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
   modalDescScroll: { maxHeight: 150, marginBottom: 12 },
   modalDescription: { fontSize: 14, color: COLORS.textPrimary, lineHeight: 21 },
+  overrideRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.cardFill,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 12,
+    gap: 12,
+  },
+  overrideTextWrap: { flex: 1 },
+  overrideTitle: { fontSize: 13, fontWeight: '700', color: COLORS.textPrimary },
+  overrideHint: { fontSize: 11, color: COLORS.textSubtitle, marginTop: 2 },
   modalActions: { flexDirection: 'row', gap: 10, marginBottom: 8 },
   modalApproveBtn: { flex: 1, backgroundColor: COLORS.successGreen, borderRadius: 50, paddingVertical: 13, alignItems: 'center' },
   modalApproveBtnText: { color: COLORS.white, fontWeight: '800', fontSize: 13, letterSpacing: 0.4 },

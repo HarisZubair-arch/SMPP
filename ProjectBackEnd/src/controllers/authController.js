@@ -5,11 +5,8 @@ const authController = {
         try {
             const { email, password, role } = req.body;
 
-            // Login request mein aane wala data check karne ke liye log
-            //console.log("-----------------------------------------");
-            //console.log("📥 Incoming Login Request Body:", req.body);
-            //console.log(`Email: "${email}", Password: "${password}", Role: "${role}"`);
-            //console.log("-----------------------------------------");
+            // Confirm which controller file is actually executing at runtime
+            console.log('AUTH_FILE_CHECK', __filename);
 
             // Email, password aur role teeno aana zaroori hai
             if (!email || !password || !role) {
@@ -42,14 +39,12 @@ const authController = {
             console.log("✅ User Found in USERS table:", user);
 
             // Agar login karne wala student (ya alumni) hai to STUDENTS table se profile la rahe hain
-            // Yahan status ('current' ya 'alumni') aur alumni ke career fields bhi fetch ho rahe hain
+            // Yahan status ('current' ya 'alumni'), career fields aur cgpa fetch ho rahe hain
             if (role === 'student') {
                 const studentResult = await pool.request()
                     .input('user_id', sql.Int, user.id)
                     .query(`
-            SELECT id, arid_number, phone, program, semester,
-                   department, section, gender, status, is_email_verified, is_phone_verified,
-                   employment_status, technology_track
+            SELECT id, user_id, arid_number, program, department, semester, section, gender, status, phone, employment_status, technology_track, cgpa
             FROM STUDENTS
             WHERE user_id = @user_id
           `);
@@ -87,22 +82,19 @@ const authController = {
                     admin: adminResult.recordset[0],
                 });
             }
+
             // Agar login karne wala teacher hai to TEACHERS table se profile la rahe hain
-            // (we only get here after the USERS check above passed, and `user` is the row it found)
             if (role === 'teacher') {
                 const teacherResult = await pool.request()
-                    // user.id comes from the USERS row found above, not from the app
                     .input('user_id', sql.Int, user.id)
                     .query('SELECT id, teacher_code, designation, phone FROM TEACHERS WHERE user_id = @user_id');
 
-                // USERS says "teacher" but there is no TEACHERS row: answer 404, same as students and admins
                 if (!teacherResult.recordset[0]) {
                     console.log("❌ Teacher profile not found for user_id:", user.id);
                     return res.status(404).json({ message: 'Teacher profile not found' });
                 }
 
                 console.log("👩‍🏫 Teacher Profile Loaded Successfully");
-                // The app saves this answer as `session`, so session.teacher is available on every screen
                 return res.json({
                     message: 'Login successful',
                     user,

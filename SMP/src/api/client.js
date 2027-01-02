@@ -1,4 +1,4 @@
-export const API_BASE_URL = 'http://192.168.100.62:3000/api';
+export const API_BASE_URL = 'http://192.168.100.8:3000/api';
 
 async function request(path, { method = 'GET', body, headers } = {}) {
   const controller = new AbortController();
@@ -24,7 +24,11 @@ async function request(path, { method = 'GET', body, headers } = {}) {
 
     if (!res.ok) {
       const message = (data && data.message) || `Request failed (${res.status})`;
-      throw new Error(message);
+      const error = new Error(message);
+      error.status = res.status;
+      error.code = data?.code || null;
+      error.data = data;
+      throw error;
     }
 
     return data;

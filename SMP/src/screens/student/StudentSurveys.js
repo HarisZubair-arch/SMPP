@@ -40,6 +40,7 @@ const StudentSurveys = ({ navigation }) => {
   const semester = student?.semester;
   const section = student?.section;
   const gender = student?.gender;
+  const cgpa = student?.cgpa;
   const status = student?.status || 'current';
   const employmentStatus = student?.employment_status;
   const technologyTrack = student?.technology_track;
@@ -86,6 +87,7 @@ const StudentSurveys = ({ navigation }) => {
         semester,
         section,
         gender,
+        cgpa,
         status,
         employment_status: employmentStatus,
         technology_track: technologyTrack,
@@ -104,6 +106,7 @@ const StudentSurveys = ({ navigation }) => {
     semester,
     section,
     gender,
+    cgpa,
     status,
     employmentStatus,
     technologyTrack,

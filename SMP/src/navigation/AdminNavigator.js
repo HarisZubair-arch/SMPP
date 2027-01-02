@@ -11,6 +11,8 @@ import AdminApprovals from '../screens/admin/AdminApprovals';
 import AdminProfile from '../screens/admin/AdminProfile';
 import AdminCreateSurvey from '../screens/admin/AdminCreateSurvey';
 import AdminSurveys from '../screens/admin/AdminSurveys';
+import AdminAssignAdvisors from '../screens/admin/AdminAssignAdvisors';
+import AdminStudentDirectory from '../screens/admin/AdminStudentDirectory';
 import { COLORS } from '../theme';
 
 const Tab = createBottomTabNavigator();
@@ -45,6 +47,8 @@ const HomeStack = () => (
     <Stack.Screen name="AdminApprovals" component={AdminApprovals} />
     <Stack.Screen name="AdminSurveys" component={AdminSurveys} />
     <Stack.Screen name="AdminCreateSurvey" component={AdminCreateSurvey} />
+    <Stack.Screen name="AdminAssignAdvisors" component={AdminAssignAdvisors} />
+    <Stack.Screen name="AdminStudentDirectory" component={AdminStudentDirectory} />
     <Stack.Screen name="AdminProfile" component={AdminProfile} />
   </Stack.Navigator>
 );
@@ -70,6 +74,8 @@ const ProfileStack = () => (
     <Stack.Screen name="AdminApprovals" component={AdminApprovals} />
     <Stack.Screen name="AdminSurveys" component={AdminSurveys} />
     <Stack.Screen name="AdminCreateSurvey" component={AdminCreateSurvey} />
+    <Stack.Screen name="AdminAssignAdvisors" component={AdminAssignAdvisors} />
+    <Stack.Screen name="AdminStudentDirectory" component={AdminStudentDirectory} />
   </Stack.Navigator>
 );
 

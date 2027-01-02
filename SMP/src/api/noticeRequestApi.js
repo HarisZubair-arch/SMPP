@@ -2,7 +2,8 @@
 import { get, post, put } from './client';
 
 // POST /notice-requests — PostRequest screen se nayi notice request bhejta hai
-// (is mein exclude_current_student, include_alumni, employment aur technologies bhi jaate hain)
+// (is mein exclude_current_student, include_alumni, employment, technologies,
+// comments_disabled aur is_priority bhi jaate hain)
 export const createRequest = (payload) => post('/notice-requests', payload);
 
 // GET /notice-requests — Requests laata hai (status aur/ya student_id query params ke saath)
@@ -27,6 +28,21 @@ export const getAllRequests = (paramsOrStatus) => {
   return get(`/notice-requests${queryString ? `?${queryString}` : ''}`);
 };
 
-// PUT /notice-requests/:id — Admin Approve ya Reject karne par status aur rejection_reason update karta hai
-export const updateRequestStatus = (id, status, rejection_reason = null) =>
-  put(`/notice-requests/${id}`, { status, rejection_reason });
+// PUT /notice-requests/:id — Admin Approve ya Reject karne par status, rejection_reason,
+// optional comments_disabled override, aur optional is_pinned override update karta hai
+export const updateRequestStatus = (
+  id,
+  status,
+  rejection_reason = null,
+  comments_disabled = undefined,
+  is_pinned = undefined
+) => {
+  const payload = { status, rejection_reason };
+  if (comments_disabled !== undefined) {
+    payload.comments_disabled = comments_disabled;
+  }
+  if (is_pinned !== undefined) {
+    payload.is_pinned = is_pinned;
+  }
+  return put(`/notice-requests/${id}`, payload);
+};

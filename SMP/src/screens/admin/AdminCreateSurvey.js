@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -17,6 +17,7 @@ import NoticeImagePicker from '../../components/NoticeImagePicker';
 import DepartmentSelector from '../../components/DepartmentSelector';
 import { useAuth } from '../../context/AuthContext';
 import * as surveyApi from '../../api/surveyApi';
+import * as advisorApi from '../../api/advisorApi';
 
 // Targeting options
 const DEPT_OPTIONS = ['CS', 'SE', 'AI'];
@@ -44,6 +45,32 @@ const DEADLINE_PRESETS = [
   { label: '7 days', days: 7 },
 ];
 
+// CGPA parsing & validation helpers (0.00 - 4.00, inclusive)
+const parseOptionalCgpa = (raw) => {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (trimmed === '') return null;
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? num : NaN;
+};
+
+const validateCgpaPair = (rawMin, rawMax, labelPrefix = '') => {
+  const minVal = parseOptionalCgpa(rawMin);
+  const maxVal = parseOptionalCgpa(rawMax);
+  const prefix = labelPrefix ? `${labelPrefix}: ` : '';
+
+  if (Number.isNaN(minVal) || (minVal !== null && (minVal < 0 || minVal > 4))) {
+    return `${prefix}Min CGPA must be between 0.00 and 4.00.`;
+  }
+  if (Number.isNaN(maxVal) || (maxVal !== null && (maxVal < 0 || maxVal > 4))) {
+    return `${prefix}Max CGPA must be between 0.00 and 4.00.`;
+  }
+  if (minVal !== null && maxVal !== null && minVal > maxVal) {
+    return `${prefix}Min CGPA cannot be greater than Max CGPA.`;
+  }
+  return '';
+};
+
 // Creates one empty custom target group
 const createEmptyGroup = () => ({
   departments: [],
@@ -53,6 +80,8 @@ const createEmptyGroup = () => ({
   employment_status: [],
   technologies: [],
   sectionText: '',
+  min_cgpa: '',
+  max_cgpa: '',
 });
 
 // Single-select chip row
@@ -108,6 +137,14 @@ const AdminCreateSurvey = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
 
+  const role = String(session?.user?.role || '').toLowerCase();
+  const isTeacher = role === 'teacher';
+  const userId = session?.user?.id;
+
+  // Advisor section lookup (teachers only)
+  const [advisorSection, setAdvisorSection] = useState(null);
+  const [advisorOnly, setAdvisorOnly] = useState(false);
+
   // Survey details
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -129,6 +166,11 @@ const AdminCreateSurvey = ({ navigation }) => {
   const [semesterTo, setSemesterTo] = useState('8th');
   const [genderTarget, setGenderTarget] = useState('All');
   const [section, setSection] = useState('');
+  const [minCgpa, setMinCgpa] = useState('');
+  const [maxCgpa, setMaxCgpa] = useState('');
+
+  // Validation errors (keyed by field/group)
+  const [errors, setErrors] = useState({});
 
   // Alumni & student exclusions
   const [includeAlumni, setIncludeAlumni] = useState(false);
@@ -138,6 +180,40 @@ const AdminCreateSurvey = ({ navigation }) => {
 
   const [loading, setLoading] = useState(false);
 
+  // Load assigned advisor section for teacher accounts
+  useEffect(() => {
+    let active = true;
+    if (!isTeacher || !userId) {
+      setAdvisorSection(null);
+      setAdvisorOnly(false);
+      return;
+    }
+
+    const getMyAdvisorSectionFn = advisorApi?.getMyAdvisorSection;
+    if (typeof getMyAdvisorSectionFn !== 'function') {
+      setAdvisorSection(null);
+      setAdvisorOnly(false);
+      return;
+    }
+
+    getMyAdvisorSectionFn(userId)
+      .then((res) => {
+        if (!active) return;
+        const sec = res?.advisor_section || null;
+        setAdvisorSection(sec);
+        if (!sec) setAdvisorOnly(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAdvisorSection(null);
+        setAdvisorOnly(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isTeacher, userId]);
+
   const toggleItem = (setter, value) => {
     setter((prev) =>
       prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value]
@@ -146,7 +222,14 @@ const AdminCreateSurvey = ({ navigation }) => {
 
   // Group helpers
   const addGroup = () => setGroups((prev) => [...prev, createEmptyGroup()]);
-  const removeGroup = (index) => setGroups((prev) => prev.filter((_, i) => i !== index));
+  const removeGroup = (index) => {
+    setGroups((prev) => prev.filter((_, i) => i !== index));
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next[`group_cgpa_${index}`];
+      return next;
+    });
+  };
 
   const toggleGroupItem = (index, field, value) => {
     setGroups((prev) =>
@@ -163,6 +246,27 @@ const AdminCreateSurvey = ({ navigation }) => {
 
   const setGroupField = (index, field, value) => {
     setGroups((prev) => prev.map((g, i) => (i === index ? { ...g, [field]: value } : g)));
+    if (field === 'min_cgpa' || field === 'max_cgpa') {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[`group_cgpa_${index}`];
+        return next;
+      });
+    }
+  };
+
+  const handleToggleAdvisorOnly = (nextVal) => {
+    setAdvisorOnly(nextVal);
+    if (nextVal) {
+      setUseMultiGroups(false);
+      setErrors({});
+    }
+  };
+
+  const handleToggleMultiGroups = (nextVal) => {
+    if (advisorOnly && nextVal) return;
+    setUseMultiGroups(nextVal);
+    setErrors({});
   };
 
   // Deadline preset handler
@@ -201,12 +305,42 @@ const AdminCreateSurvey = ({ navigation }) => {
       Alert.alert('Need options', 'Please enter at least 2 options, one per line.');
       return;
     }
-    if (!useMultiGroups && departmentMode !== 'all' && selectedDepartments.length === 0) {
+    if (!userId) {
+      Alert.alert('Session error', 'Please log in again.');
+      return;
+    }
+
+    const effectiveAdvisorOnly = Boolean(isTeacher && advisorSection && advisorOnly);
+    const effectiveMultiGroups = !effectiveAdvisorOnly && useMultiGroups;
+
+    if (
+      !effectiveAdvisorOnly &&
+      !effectiveMultiGroups &&
+      departmentMode !== 'all' &&
+      selectedDepartments.length === 0
+    ) {
       Alert.alert('Select departments', 'Choose at least one department, or pick "All departments".');
       return;
     }
-    if (!session?.user?.id) {
-      Alert.alert('Session error', 'Please log in again.');
+
+    // Validate CGPA bounds when manual targeting is active
+    const nextErrors = {};
+    if (!effectiveAdvisorOnly) {
+      if (effectiveMultiGroups) {
+        groups.forEach((g, idx) => {
+          const msg = validateCgpaPair(g.min_cgpa, g.max_cgpa, `Group ${idx + 1}`);
+          if (msg) nextErrors[`group_cgpa_${idx}`] = msg;
+        });
+      } else {
+        const msg = validateCgpaPair(minCgpa, maxCgpa);
+        if (msg) nextErrors.cgpa = msg;
+      }
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      const firstError = Object.values(nextErrors)[0];
+      Alert.alert('Invalid CGPA', firstError);
       return;
     }
 
@@ -224,7 +358,7 @@ const AdminCreateSurvey = ({ navigation }) => {
     try {
       const imageUrl = await resolveImageUrl();
 
-      const targetAudiencePayload = useMultiGroups
+      const targetAudiencePayload = effectiveMultiGroups
         ? groups.map((g) => ({
             departments: g.departments,
             semesters: g.semesters,
@@ -236,6 +370,8 @@ const AdminCreateSurvey = ({ navigation }) => {
             status: g.status,
             employment_status: g.employment_status,
             technologies: g.technologies,
+            min_cgpa: parseOptionalCgpa(g.min_cgpa),
+            max_cgpa: parseOptionalCgpa(g.max_cgpa),
           }))
         : null;
 
@@ -244,19 +380,30 @@ const AdminCreateSurvey = ({ navigation }) => {
         description: description.trim() || null,
         image_url: imageUrl,
         closes_at: closesAtIso,
-        created_by: session.user.id,
+        created_by: userId,
         role: session.user.role || 'admin',
         options,
-        department_mode: useMultiGroups ? 'all' : departmentMode,
-        department_targets: useMultiGroups || departmentMode === 'all' ? [] : selectedDepartments,
-        semester_from: useMultiGroups ? null : semesterFrom,
-        semester_to: useMultiGroups ? null : semesterTo,
-        gender: useMultiGroups ? 'All' : genderTarget,
-        section: useMultiGroups ? null : (section.trim() || null),
-        include_alumni: useMultiGroups ? false : includeAlumni,
-        alumni_employment_status: useMultiGroups || alumniEmployment === 'Any' ? null : alumniEmployment,
-        alumni_technologies: !useMultiGroups && includeAlumni ? selectedTechs : [],
-        exclude_current_student: useMultiGroups ? false : excludeCurrentStudent,
+        advisor_only: effectiveAdvisorOnly,
+        department_mode: effectiveAdvisorOnly || effectiveMultiGroups ? 'all' : departmentMode,
+        department_targets:
+          effectiveAdvisorOnly || effectiveMultiGroups || departmentMode === 'all'
+            ? []
+            : selectedDepartments,
+        semester_from: effectiveAdvisorOnly || effectiveMultiGroups ? null : semesterFrom,
+        semester_to: effectiveAdvisorOnly || effectiveMultiGroups ? null : semesterTo,
+        gender: effectiveAdvisorOnly || effectiveMultiGroups ? 'All' : genderTarget,
+        section: effectiveAdvisorOnly || effectiveMultiGroups ? null : section.trim() || null,
+        min_cgpa: effectiveAdvisorOnly || effectiveMultiGroups ? null : parseOptionalCgpa(minCgpa),
+        max_cgpa: effectiveAdvisorOnly || effectiveMultiGroups ? null : parseOptionalCgpa(maxCgpa),
+        include_alumni: effectiveAdvisorOnly || effectiveMultiGroups ? false : includeAlumni,
+        alumni_employment_status:
+          effectiveAdvisorOnly || effectiveMultiGroups || alumniEmployment === 'Any'
+            ? null
+            : alumniEmployment,
+        alumni_technologies:
+          !effectiveAdvisorOnly && !effectiveMultiGroups && includeAlumni ? selectedTechs : [],
+        exclude_current_student:
+          effectiveAdvisorOnly || effectiveMultiGroups ? false : excludeCurrentStudent,
         target_audience: targetAudiencePayload,
       });
 
@@ -268,6 +415,8 @@ const AdminCreateSurvey = ({ navigation }) => {
       setLoading(false);
     }
   };
+
+  const lockManualTargeting = Boolean(isTeacher && advisorSection && advisorOnly);
 
   return (
     <View style={styles.container}>
@@ -290,7 +439,10 @@ const AdminCreateSurvey = ({ navigation }) => {
         style={styles.flex}
       >
         <ScrollView
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom, 20) + 32 }]}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom, 20) + 32 },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -342,7 +494,9 @@ const AdminCreateSurvey = ({ navigation }) => {
                   style={[styles.chip, deadlinePreset === p.label && styles.chipActive]}
                   onPress={() => handleSelectDeadlinePreset(p)}
                 >
-                  <Text style={[styles.chipText, deadlinePreset === p.label && styles.chipTextActive]}>
+                  <Text
+                    style={[styles.chipText, deadlinePreset === p.label && styles.chipTextActive]}
+                  >
                     {p.label}
                   </Text>
                 </TouchableOpacity>
@@ -364,148 +518,223 @@ const AdminCreateSurvey = ({ navigation }) => {
           <View style={styles.card}>
             <Text style={styles.sectionHeading}>Who can see this survey?</Text>
 
-            <View style={styles.switchRow}>
-              <View style={styles.flex}>
-                <Text style={styles.switchTitle}>Use Custom Target Groups</Text>
-                <Text style={styles.helperTextNoMargin}>
-                  Target 1 or more groups (disables the filters below)
-                </Text>
+            {isTeacher && advisorSection ? (
+              <View style={styles.advisorBanner}>
+                <View style={styles.flex}>
+                  <Text style={styles.advisorTitle}>Advisor Section Only</Text>
+                  <Text style={styles.advisorSub}>
+                    Lock to {advisorSection.department} · {advisorSection.semester} · Sec{' '}
+                    {advisorSection.section}
+                  </Text>
+                </View>
+                <Switch
+                  value={advisorOnly}
+                  trackColor={{ false: '#dcdcdc', true: COLORS.lightGreen }}
+                  thumbColor={advisorOnly ? COLORS.primaryGreen : '#f4f3f4'}
+                  onValueChange={handleToggleAdvisorOnly}
+                />
               </View>
-              <Switch
-                value={useMultiGroups}
-                trackColor={{ false: '#dcdcdc', true: COLORS.lightGreen }}
-                thumbColor={useMultiGroups ? COLORS.primaryGreen : '#f4f3f4'}
-                onValueChange={setUseMultiGroups}
-              />
-            </View>
+            ) : null}
 
-            {useMultiGroups && (
-              <View style={styles.groupsContainer}>
-                {groups.map((group, index) => (
-                  <View key={index} style={styles.groupBox}>
-                    <View style={styles.groupHeaderRow}>
-                      <Text style={styles.groupTitle}>Group {index + 1}</Text>
-                      {groups.length > 1 && (
-                        <TouchableOpacity onPress={() => removeGroup(index)}>
-                          <Text style={styles.removeGroupText}>Remove</Text>
-                        </TouchableOpacity>
-                      )}
+            <View
+              style={lockManualTargeting && styles.disabledBlock}
+              pointerEvents={lockManualTargeting ? 'none' : 'auto'}
+            >
+              <View style={styles.switchRow}>
+                <View style={styles.flex}>
+                  <Text style={styles.switchTitle}>Use Custom Target Groups</Text>
+                  <Text style={styles.helperTextNoMargin}>
+                    Target 1 or more groups (disables the filters below)
+                  </Text>
+                </View>
+                <Switch
+                  value={useMultiGroups}
+                  trackColor={{ false: '#dcdcdc', true: COLORS.lightGreen }}
+                  thumbColor={useMultiGroups ? COLORS.primaryGreen : '#f4f3f4'}
+                  onValueChange={handleToggleMultiGroups}
+                />
+              </View>
+
+              {useMultiGroups && (
+                <View style={styles.groupsContainer}>
+                  {groups.map((group, index) => (
+                    <View key={index} style={styles.groupBox}>
+                      <View style={styles.groupHeaderRow}>
+                        <Text style={styles.groupTitle}>Group {index + 1}</Text>
+                        {groups.length > 1 && (
+                          <TouchableOpacity onPress={() => removeGroup(index)}>
+                            <Text style={styles.removeGroupText}>Remove</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+
+                      <Text style={styles.miniLabel}>Departments (empty = All)</Text>
+                      <MultiChipRow
+                        items={DEPT_OPTIONS}
+                        selected={group.departments}
+                        onToggle={(val) => toggleGroupItem(index, 'departments', val)}
+                      />
+
+                      <Text style={styles.miniLabel}>Semesters (empty = All)</Text>
+                      <MultiChipRow
+                        items={SEMESTER_OPTIONS}
+                        selected={group.semesters}
+                        onToggle={(val) => toggleGroupItem(index, 'semesters', val)}
+                      />
+
+                      <LabeledInput
+                        label="Sections (comma separated, optional)"
+                        value={group.sectionText}
+                        onChangeText={(txt) => setGroupField(index, 'sectionText', txt)}
+                        placeholder="e.g. A, B, 7B"
+                      />
+
+                      <View style={styles.cgpaRow}>
+                        <View style={styles.flex}>
+                          <LabeledInput
+                            label="Min CGPA (optional)"
+                            value={group.min_cgpa}
+                            onChangeText={(txt) => setGroupField(index, 'min_cgpa', txt)}
+                            placeholder="e.g. 2.50"
+                            keyboardType="decimal-pad"
+                          />
+                        </View>
+                        <View style={styles.flex}>
+                          <LabeledInput
+                            label="Max CGPA (optional)"
+                            value={group.max_cgpa}
+                            onChangeText={(txt) => setGroupField(index, 'max_cgpa', txt)}
+                            placeholder="e.g. 4.00"
+                            keyboardType="decimal-pad"
+                          />
+                        </View>
+                      </View>
+                      {errors[`group_cgpa_${index}`] ? (
+                        <Text style={styles.errorText}>{errors[`group_cgpa_${index}`]}</Text>
+                      ) : null}
+
+                      <Text style={styles.miniLabel}>Gender</Text>
+                      <ChipRow
+                        items={GENDER_OPTIONS}
+                        value={group.gender}
+                        onChange={(val) => setGroupField(index, 'gender', val)}
+                      />
+
+                      <Text style={styles.miniLabel}>Status (empty = Both)</Text>
+                      <MultiChipRow
+                        items={STATUS_OPTIONS}
+                        selected={group.status}
+                        onToggle={(val) => toggleGroupItem(index, 'status', val)}
+                      />
+
+                      <Text style={styles.miniLabel}>Employment Status (optional)</Text>
+                      <MultiChipRow
+                        items={GROUP_EMPLOYMENT_OPTIONS}
+                        selected={group.employment_status}
+                        onToggle={(val) => toggleGroupItem(index, 'employment_status', val)}
+                      />
+
+                      <Text style={styles.miniLabel}>Technologies (optional)</Text>
+                      <MultiChipRow
+                        items={TECH_OPTIONS}
+                        selected={group.technologies}
+                        onToggle={(val) => toggleGroupItem(index, 'technologies', val)}
+                      />
                     </View>
+                  ))}
 
-                    <Text style={styles.miniLabel}>Departments (empty = All)</Text>
-                    <MultiChipRow
-                      items={DEPT_OPTIONS}
-                      selected={group.departments}
-                      onToggle={(val) => toggleGroupItem(index, 'departments', val)}
-                    />
+                  <TouchableOpacity style={styles.addGroupBtn} onPress={addGroup}>
+                    <Text style={styles.addGroupText}>+ Add Another Group</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
 
-                    <Text style={styles.miniLabel}>Semesters (empty = All)</Text>
-                    <MultiChipRow
-                      items={SEMESTER_OPTIONS}
-                      selected={group.semesters}
-                      onToggle={(val) => toggleGroupItem(index, 'semesters', val)}
-                    />
+              {/* Existing Filters — disabled when Custom Target Groups or Advisor Only is ON */}
+              <View
+                style={useMultiGroups && styles.disabledBlock}
+                pointerEvents={useMultiGroups ? 'none' : 'auto'}
+              >
+                <DepartmentSelector
+                  mode={departmentMode}
+                  selected={selectedDepartments}
+                  onModeChange={setDepartmentMode}
+                  onToggle={(val) => toggleItem(setSelectedDepartments, val)}
+                />
 
+                <Text style={styles.fieldLabel}>Semester from</Text>
+                <ChipRow items={SEMESTER_OPTIONS} value={semesterFrom} onChange={setSemesterFrom} />
+
+                <Text style={styles.fieldLabel}>Semester to</Text>
+                <ChipRow items={SEMESTER_OPTIONS} value={semesterTo} onChange={setSemesterTo} />
+
+                <View style={styles.cgpaRow}>
+                  <View style={styles.flex}>
                     <LabeledInput
-                      label="Sections (comma separated, optional)"
-                      value={group.sectionText}
-                      onChangeText={(txt) => setGroupField(index, 'sectionText', txt)}
-                      placeholder="e.g. A, B, 7B"
-                    />
-
-                    <Text style={styles.miniLabel}>Gender</Text>
-                    <ChipRow
-                      items={GENDER_OPTIONS}
-                      value={group.gender}
-                      onChange={(val) => setGroupField(index, 'gender', val)}
-                    />
-
-                    <Text style={styles.miniLabel}>Status (empty = Both)</Text>
-                    <MultiChipRow
-                      items={STATUS_OPTIONS}
-                      selected={group.status}
-                      onToggle={(val) => toggleGroupItem(index, 'status', val)}
-                    />
-
-                    <Text style={styles.miniLabel}>Employment Status (optional)</Text>
-                    <MultiChipRow
-                      items={GROUP_EMPLOYMENT_OPTIONS}
-                      selected={group.employment_status}
-                      onToggle={(val) => toggleGroupItem(index, 'employment_status', val)}
-                    />
-
-                    <Text style={styles.miniLabel}>Technologies (optional)</Text>
-                    <MultiChipRow
-                      items={TECH_OPTIONS}
-                      selected={group.technologies}
-                      onToggle={(val) => toggleGroupItem(index, 'technologies', val)}
+                      label="Min CGPA (optional)"
+                      value={minCgpa}
+                      onChangeText={(txt) => {
+                        setMinCgpa(txt);
+                        setErrors((prev) => ({ ...prev, cgpa: '' }));
+                      }}
+                      placeholder="e.g. 2.50"
+                      keyboardType="decimal-pad"
                     />
                   </View>
-                ))}
+                  <View style={styles.flex}>
+                    <LabeledInput
+                      label="Max CGPA (optional)"
+                      value={maxCgpa}
+                      onChangeText={(txt) => {
+                        setMaxCgpa(txt);
+                        setErrors((prev) => ({ ...prev, cgpa: '' }));
+                      }}
+                      placeholder="e.g. 4.00"
+                      keyboardType="decimal-pad"
+                    />
+                  </View>
+                </View>
+                {errors.cgpa ? <Text style={styles.errorText}>{errors.cgpa}</Text> : null}
 
-                <TouchableOpacity style={styles.addGroupBtn} onPress={addGroup}>
-                  <Text style={styles.addGroupText}>+ Add Another Group</Text>
-                </TouchableOpacity>
+                <Text style={styles.fieldLabel}>Gender</Text>
+                <ChipRow items={GENDER_OPTIONS} value={genderTarget} onChange={setGenderTarget} />
+
+                <LabeledInput
+                  label="Section (optional)"
+                  value={section}
+                  onChangeText={setSection}
+                  placeholder="e.g. A, B, Morning"
+                />
+
+                <ToggleRow
+                  label="Include Alumni"
+                  value={includeAlumni}
+                  onToggle={() => setIncludeAlumni((v) => !v)}
+                />
+
+                <ToggleRow
+                  label="Exclude Current Students"
+                  value={excludeCurrentStudent}
+                  onToggle={() => setExcludeCurrentStudent((v) => !v)}
+                />
+
+                {includeAlumni ? (
+                  <>
+                    <Text style={styles.fieldLabel}>Alumni Employment Status</Text>
+                    <ChipRow
+                      items={EMPLOYMENT_OPTIONS}
+                      value={alumniEmployment}
+                      onChange={setAlumniEmployment}
+                    />
+
+                    <Text style={styles.fieldLabel}>Alumni Technologies</Text>
+                    <MultiChipRow
+                      items={TECH_OPTIONS}
+                      selected={selectedTechs}
+                      onToggle={(val) => toggleItem(setSelectedTechs, val)}
+                    />
+                  </>
+                ) : null}
               </View>
-            )}
-
-            {/* Existing Filters — disabled when Custom Target Groups is ON */}
-            <View
-              style={useMultiGroups && styles.disabledBlock}
-              pointerEvents={useMultiGroups ? 'none' : 'auto'}
-            >
-              <DepartmentSelector
-                mode={departmentMode}
-                selected={selectedDepartments}
-                onModeChange={setDepartmentMode}
-                onToggle={(val) => toggleItem(setSelectedDepartments, val)}
-              />
-
-              <Text style={styles.fieldLabel}>Semester from</Text>
-              <ChipRow items={SEMESTER_OPTIONS} value={semesterFrom} onChange={setSemesterFrom} />
-
-              <Text style={styles.fieldLabel}>Semester to</Text>
-              <ChipRow items={SEMESTER_OPTIONS} value={semesterTo} onChange={setSemesterTo} />
-
-              <Text style={styles.fieldLabel}>Gender</Text>
-              <ChipRow items={GENDER_OPTIONS} value={genderTarget} onChange={setGenderTarget} />
-
-              <LabeledInput
-                label="Section (optional)"
-                value={section}
-                onChangeText={setSection}
-                placeholder="e.g. A, B, Morning"
-              />
-
-              <ToggleRow
-                label="Include Alumni"
-                value={includeAlumni}
-                onToggle={() => setIncludeAlumni((v) => !v)}
-              />
-
-              <ToggleRow
-                label="Exclude Current Students"
-                value={excludeCurrentStudent}
-                onToggle={() => setExcludeCurrentStudent((v) => !v)}
-              />
-
-              {includeAlumni ? (
-                <>
-                  <Text style={styles.fieldLabel}>Alumni Employment Status</Text>
-                  <ChipRow
-                    items={EMPLOYMENT_OPTIONS}
-                    value={alumniEmployment}
-                    onChange={setAlumniEmployment}
-                  />
-
-                  <Text style={styles.fieldLabel}>Alumni Technologies</Text>
-                  <MultiChipRow
-                    items={TECH_OPTIONS}
-                    selected={selectedTechs}
-                    onToggle={(val) => toggleItem(setSelectedTechs, val)}
-                  />
-                </>
-              ) : null}
             </View>
           </View>
 
@@ -545,6 +774,20 @@ const styles = StyleSheet.create({
   helperText: { fontSize: 12, color: COLORS.textSubtitle, marginBottom: 10 },
   helperTextNoMargin: { fontSize: 12, color: COLORS.textSubtitle },
   disabledBlock: { opacity: 0.45 },
+  advisorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#e8f5e9',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#c8e6c9',
+    gap: 12,
+  },
+  advisorTitle: { fontSize: 14, fontWeight: '800', color: '#1d7837' },
+  advisorSub: { fontSize: 12, color: '#1b5e20', marginTop: 2 },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -572,6 +815,8 @@ const styles = StyleSheet.create({
   groupTitle: { fontSize: 14, fontWeight: '800', color: COLORS.textPrimary },
   removeGroupText: { fontSize: 12, fontWeight: '700', color: COLORS.errorRed },
   miniLabel: { fontSize: 12, fontWeight: '700', color: COLORS.textSubtitle, marginTop: 10, marginBottom: 6 },
+  cgpaRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  errorText: { fontSize: 12, color: COLORS.errorRed, fontWeight: '600', marginTop: 4 },
   addGroupBtn: {
     paddingVertical: 12,
     borderRadius: 12,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ScrollView,
   RefreshControl,
+  Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS } from '../../theme';
@@ -34,6 +35,16 @@ const formatDate = (iso) => {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit' });
 };
 
+const isCommentsDisabled = (notice) => {
+  const val = notice?.comments_disabled;
+  return val === true || val === 1 || val === '1';
+};
+
+const isPinnedNotice = (notice) => {
+  const val = notice?.is_pinned;
+  return val === true || val === 1 || val === '1';
+};
+
 const StudentDashboard = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
@@ -45,6 +56,9 @@ const StudentDashboard = ({ navigation }) => {
   const [notices, setNotices] = useState([]);
   const [dashboardError, setDashboardError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [brokenThumbIds, setBrokenThumbIds] = useState(() => new Set());
+
+  const alertCheckedRef = useRef(false);
 
   const userId = session?.user?.id;
   const userName = session?.user?.name;
@@ -59,6 +73,80 @@ const StudentDashboard = ({ navigation }) => {
       .join(',');
   }, [student?.courses]);
 
+  const checkPendingAlerts = useCallback(async () => {
+    if (alertCheckedRef.current || !userId) return;
+
+    try {
+      const alerts = await noticeApi.getPendingAlerts({
+        user_id: userId,
+        audience: isAlumni ? undefined : 'student',
+        status: student?.status || 'current',
+        department: student?.program || student?.department,
+        semester: student?.semester,
+        gender: student?.gender,
+        section: student?.section,
+        cgpa: student?.cgpa,
+        course_ids: isAlumni ? undefined : courseIdsKey || undefined,
+        employment_status: student?.employment_status,
+        technology_track: student?.technology_track,
+        arid_number: student?.arid_number,
+      });
+
+      if (!Array.isArray(alerts) || alerts.length === 0) return;
+      alertCheckedRef.current = true;
+
+      const notice = alerts[0];
+      const leadLabel =
+        notice.alert_before === '1_week'
+          ? '1 week before deadline'
+          : notice.alert_before === '1_day'
+            ? '1 day before deadline'
+            : 'Scheduled reminder';
+
+      const detailLine = notice.notice_date
+        ? `${leadLabel} · Deadline ${formatDate(notice.notice_date)}`
+        : leadLabel;
+
+      Alert.alert(`🔔 ${notice.title}`, detailLine, [
+        {
+          text: 'Dismiss',
+          style: 'cancel',
+          onPress: () => {
+            noticeApi.dismissAlert(notice.id, userId).catch(() => {});
+          },
+        },
+        {
+          text: 'Open Notice',
+          onPress: () => {
+            noticeApi.dismissAlert(notice.id, userId).catch(() => {});
+            navigation.getParent()?.navigate('Notices', {
+              screen: 'StudentNoticeBoard',
+              params: { selectedNotice: notice },
+            });
+          },
+        },
+      ]);
+    } catch {
+      // Non-blocking alert check
+    }
+  }, [
+    userId,
+    isAlumni,
+    student?.status,
+    student?.program,
+    student?.department,
+    student?.semester,
+    student?.gender,
+    student?.section,
+    student?.cgpa,
+    courseIdsKey,
+    student?.employment_status,
+    student?.technology_track,
+    student?.arid_number,
+    navigation,
+  ]);
+
+  // Fetches personalized notices (including CGPA filtering) and refreshes pending/rejected requests
   const loadDashboard = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -70,7 +158,8 @@ const StudentDashboard = ({ navigation }) => {
           semester: student?.semester,
           gender: student?.gender,
           section: student?.section,
-          course_ids: isAlumni ? undefined : (courseIdsKey || undefined),
+          cgpa: student?.cgpa,
+          course_ids: isAlumni ? undefined : courseIdsKey || undefined,
           employment_status: student?.employment_status,
           technology_track: student?.technology_track,
           limit: 5,
@@ -80,6 +169,7 @@ const StudentDashboard = ({ navigation }) => {
 
       if (noticesRes.status === 'fulfilled' && Array.isArray(noticesRes.value)) {
         setNotices(noticesRes.value);
+        setBrokenThumbIds(new Set());
         setDashboardError('');
       } else if (noticesRes.status === 'rejected') {
         setNotices([]);
@@ -98,6 +188,7 @@ const StudentDashboard = ({ navigation }) => {
     student?.semester,
     student?.gender,
     student?.section,
+    student?.cgpa,
     courseIdsKey,
     student?.employment_status,
     student?.technology_track,
@@ -106,7 +197,8 @@ const StudentDashboard = ({ navigation }) => {
 
   useEffect(() => {
     loadDashboard();
-  }, [loadDashboard]);
+    checkPendingAlerts();
+  }, [loadDashboard, checkPendingAlerts]);
 
   const handleActionPress = (item) => {
     if (item.tab) navigation.getParent()?.navigate(item.tab);
@@ -151,6 +243,13 @@ const StudentDashboard = ({ navigation }) => {
               ● {isAlumni ? 'Alumni Account' : 'Active Student'}
             </Text>
           </View>
+          {student?.cgpa !== undefined && student?.cgpa !== null ? (
+            <View style={styles.statusPill}>
+              <Text style={styles.statusPillText}>
+                CGPA: {Number(student.cgpa).toFixed(2)}
+              </Text>
+            </View>
+          ) : null}
         </View>
       </View>
 
@@ -200,11 +299,18 @@ const StudentDashboard = ({ navigation }) => {
               bg: COLORS.lightGreen,
               text: COLORS.accentGreen,
             };
+            const commentsOff = isCommentsDisabled(item);
+            const pinned = isPinnedNotice(item);
+            const rawUri = getNoticeImageUrl(item.image_url);
+            const thumbUri =
+              typeof rawUri === 'string' && rawUri.trim() ? rawUri.trim() : null;
+            const showThumb = !!thumbUri && !brokenThumbIds.has(item.id);
+
             return (
               <TouchableOpacity
                 key={item.id}
                 activeOpacity={0.8}
-                style={styles.noticeRow}
+                style={[styles.noticeRow, pinned && styles.pinnedNoticeRow]}
                 onPress={() =>
                   navigation.getParent()?.navigate('Notices', {
                     screen: 'StudentNoticeBoard',
@@ -212,10 +318,19 @@ const StudentDashboard = ({ navigation }) => {
                   })
                 }
               >
-                {item.image_url ? (
+                {showThumb ? (
                   <Image
-                    source={{ uri: getNoticeImageUrl(item.image_url) }}
+                    key={`${item.id}-${thumbUri}`}
+                    source={{ uri: thumbUri }}
                     style={styles.noticeThumb}
+                    resizeMode="contain"
+                    onError={() => {
+                      setBrokenThumbIds((prev) => {
+                        const next = new Set(prev);
+                        next.add(item.id);
+                        return next;
+                      });
+                    }}
                   />
                 ) : (
                   <View style={styles.noticeIconBox}>
@@ -225,10 +340,22 @@ const StudentDashboard = ({ navigation }) => {
 
                 <View style={styles.noticeContent}>
                   <View style={styles.noticeTopMeta}>
-                    <View style={[styles.catBadge, { backgroundColor: cat.bg }]}>
-                      <Text style={[styles.catBadgeText, { color: cat.text }]}>
-                        {item.category}
-                      </Text>
+                    <View style={styles.badgeWrap}>
+                      <View style={[styles.catBadge, { backgroundColor: cat.bg }]}>
+                        <Text style={[styles.catBadgeText, { color: cat.text }]}>
+                          {item.category}
+                        </Text>
+                      </View>
+                      {pinned ? (
+                        <View style={styles.pinnedBadge}>
+                          <Text style={styles.pinnedBadgeText}>📌 Pinned</Text>
+                        </View>
+                      ) : null}
+                      {commentsOff ? (
+                        <View style={styles.commentsOffBadge}>
+                          <Text style={styles.commentsOffText}>🔒 Off</Text>
+                        </View>
+                      ) : null}
                     </View>
                     <Text style={styles.noticeDate}>{formatDate(item.created_at)}</Text>
                   </View>
@@ -277,13 +404,19 @@ const styles = StyleSheet.create({
   menuLabel: { fontSize: 13, fontWeight: '700', color: COLORS.textPrimary, marginBottom: 2 },
   menuArrow: { fontSize: 18, fontWeight: '800', lineHeight: 20 },
   noticeRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.white, borderRadius: 14, padding: 13, marginBottom: 10, elevation: 1, gap: 12 },
+  pinnedNoticeRow: { borderLeftWidth: 4, borderLeftColor: '#e65100' },
   noticeThumb: { width: 46, height: 46, borderRadius: 10, backgroundColor: COLORS.cardFill },
   noticeIconBox: { width: 44, height: 44, borderRadius: 12, backgroundColor: COLORS.lightGreen, alignItems: 'center', justifyContent: 'center' },
   noticeEmoji: { fontSize: 18 },
   noticeContent: { flex: 1 },
   noticeTopMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4, gap: 8 },
+  badgeWrap: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   catBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12 },
   catBadgeText: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
+  pinnedBadge: { backgroundColor: '#fff3e0', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10 },
+  pinnedBadgeText: { fontSize: 9, fontWeight: '800', color: '#e65100' },
+  commentsOffBadge: { backgroundColor: COLORS.cardFill, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10 },
+  commentsOffText: { fontSize: 9, fontWeight: '700', color: COLORS.textSubtitle },
   noticeDate: { fontSize: 11, color: COLORS.placeholder, fontWeight: '600' },
   noticeTitle: { fontSize: 14, fontWeight: '700', color: COLORS.textPrimary },
   noticeEventDate: { fontSize: 11, color: COLORS.textSubtitle, marginTop: 2 },
